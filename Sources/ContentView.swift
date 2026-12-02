@@ -78,6 +78,8 @@ struct ContentView: View {
                                 model.pickWhiteBalance(at: p)
                             }
                         }
+                    case .mask:
+                        LayerOverlay(viewSize: geo.size)
                     case .none:
                         EmptyView()
                     }
@@ -186,6 +188,17 @@ struct ContentView: View {
                 .disabled(model.files.isEmpty)
             }
             ToolbarItemGroup(placement: .principal) {
+                Button { model.copySettings() } label: {
+                    Label("Copy Settings", systemImage: "doc.on.doc")
+                }
+                .help("Copy settings (⇧⌘C)")
+                .disabled(model.selection == nil)
+                Button { model.showPasteSheet() } label: {
+                    Label("Paste Settings", systemImage: "doc.on.clipboard")
+                }
+                .help("Paste settings… (⇧⌘V)")
+                .disabled(model.clipboard == nil || model.selection == nil)
+                Divider()
                 Button { model.rotateCounterClockwise() } label: {
                     Label("Rotate Left", systemImage: "rotate.left")
                 }
@@ -210,6 +223,17 @@ struct ContentView: View {
                     Label("Remove Spots", systemImage: "bandage")
                 }
                 .help("Remove dust spots (Q)")
+                Toggle(isOn: Binding(get: { model.tool == .mask },
+                                     set: { on in
+                                         model.tool = on ? .mask : .none
+                                         if on, model.selectedLayer == nil {
+                                             model.selectedLayerID = model.recipe.layers.last?.id
+                                         }
+                                     })) {
+                    Label("Layers", systemImage: "square.2.layers.3d")
+                }
+                .help("Local adjustments: gradient and radial masks (M shows the mask)")
+                .disabled(!model.recipe.inversion.isReady)
                 Toggle(isOn: toolBinding(.sampleBase)) {
                     Label("Sample Film Base", systemImage: "eyedropper")
                 }

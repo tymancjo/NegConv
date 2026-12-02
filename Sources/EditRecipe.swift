@@ -360,6 +360,8 @@ struct EditRecipe: Codable, Equatable {
     var presence = Presence()
     var sharpen = Sharpen()
     var spots: [Spot] = []
+    /// Local adjustment layers (graduated / radial masks), applied in order.
+    var layers: [AdjustLayer] = []
     /// Per-frame shooting data (analog), written into exports. Not part of the rendering.
     var meta = FrameMetadata()
 }
@@ -452,6 +454,7 @@ extension EditRecipe {
                   presence: c.value(.presence, d.presence),
                   sharpen: c.value(.sharpen, d.sharpen),
                   spots: c.value(.spots, d.spots),
+                  layers: c.value(.layers, d.layers),
                   meta: c.value(.meta, d.meta))
     }
 }
@@ -518,6 +521,7 @@ extension EditRecipe {
         r.color = ColorMix()
         r.presence = Presence()
         r.sharpen = Sharpen()
+        r.layers = []
         return r
     }
 }

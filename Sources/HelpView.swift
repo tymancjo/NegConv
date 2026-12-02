@@ -182,7 +182,7 @@ enum HelpContent {
         "NegConv converts camera-scanned colour negatives (Nikon NEF, Canon CR2/CR3, Fujifilm RAF) into positives. Developed on a Nikon D810 / D750.",
         "Everything is **non-destructive**: each frame's edits live in a JSON sidecar next to the RAW file, and roll-wide settings live in `NegConv Roll.json` in the roll folder. Nothing touches your RAW files.",
         "## How the inspector is organised",
-        "The inspector runs **top → bottom in processing order**: RAW decode → geometry → inversion (film base and density points) → roll → reference → exposure & white balance → paper → levels → curves → colour mixer → presence → sharpening → spots → shooting data. Work through it in that order.",
+        "The inspector runs **top → bottom in processing order**: RAW decode → geometry → inversion (film base and density points) → roll → reference → exposure & white balance → layers → paper → levels → curves → colour mixer → presence → sharpening → spots → shooting data. Work through it in that order.",
         "## Sliders",
         "- Drag = relative; hold **⇧** for 10× finer control (any time, no jump).",
         "- Click the track to jump; **double-click** the slider or its title to reset.",
@@ -219,6 +219,10 @@ enum HelpContent {
         ]),
         HelpStep(title: "Exposure & white balance", body: [
             "**⇧W** and click something neutral, then set Exposure."
+        ]),
+        HelpStep(title: "Layers (local adjustments)", body: [
+            "Burning and dodging under the enlarger — e.g. the graduated ND you didn't have on the camera. **+ Gradient**: drag ● (full effect) and ○ (fade end) on the image; ◆ or the dashed midline moves it. **+ Radial**: ◆ move, ● size & angle, ○ width, Feather; **Outside** for a vignette.",
+            "Per layer: Exposure, Temperature, Tint, Saturation, Opacity. **M** shows the mask in red, ⌫ deletes the layer, Return leaves the tool. Applied in linear light before the paper curve, so a burned-in sky rolls off naturally. Masks stay on the film when you rotate or re-crop; paste them with the **Layers** option of ⇧⌘V."
         ]),
         HelpStep(title: "Paper (optional)", body: [
             "Turn on **Print on paper** for a print look. Grade (Soft / Normal / Hard) sets contrast around mid-grey; highlights roll off instead of clipping; Surface / Paper black sets how deep the blacks go (matte = lifted). Brightness stays on Exposure."
@@ -265,6 +269,7 @@ enum HelpContent {
         ("⇧⌥⌘W", "Match white balance to reference"),
         ("⇧W", "White-balance picker"),
         ("⌥⌘M", "Colour-mixer picker"),
+        ("M", "Layers: show / hide the mask · ⌫ delete layer · Return done"),
         ("Q", "Spot removal — click = spot, drag = brush stroke, ⇧-click = straight stroke, `[` `]` size, ⌫ delete, Return done"),
         ("Space + drag", "Pan the 1:1 view (any tool; in the spot tool plain drag paints)"),
         ("hold Z or ⌥", "Loupe at cursor (⌥ + scroll/pinch or +/− for 100 / 200 / 400 %)"),

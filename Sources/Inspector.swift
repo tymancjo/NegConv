@@ -60,6 +60,7 @@ struct InspectorView: View {
                 RollSection()
                 ReferenceSection()
                 ExposureSection()
+                LayersSection()
                 PaperSection()
                 LevelsSection()
                 CurvesSection()

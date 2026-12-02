@@ -82,7 +82,7 @@ enum Exporter {
 
         let framed = Pipeline.framed(linear, recipe)
         // Sharpened at full resolution, exactly as seen in the 1:1 loupe, then downsized.
-        var positive = Pipeline.positive(framed, recipe, detailScale: 1)
+        var positive = Pipeline.positive(framed, recipe, detailScale: 1, sourceSize: linear.extent.size)
 
         // Optional downsize (Lanczos, in linear light — correct averaging of bright/dark detail).
         let e = positive.extent

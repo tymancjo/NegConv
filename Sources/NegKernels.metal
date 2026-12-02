@@ -241,5 +241,48 @@ float4 negSharpen(coreimage::sample_t s, coreimage::sample_t blurred, float amou
     return premul(spow(e, float3(2.2)), s.a);
 }
 
+// MARK: - Local adjustment layers
+
+/// Mask of one layer, generated from the destination pixel position (framed-image pixels).
+/// g0/g1: geometry (see Pipeline.layerMask), g2 = (kind 0 linear / 1 radial, invert, opacity).
+/// Linear: full effect up to point a, smooth fade to zero at point b (smoothstep: no visible
+/// band at either end of the transition, like a good graduated filter).
+/// Radial: ellipse given by its centre and two perpendicular semi-axis vectors; the soft edge
+/// starts at (1 − feather) of the radius.
+float4 negLayerMask(float4 g0, float4 g1, float4 g2, coreimage::destination dest) {
+    float2 p = dest.coord();
+    float m;
+    if (g2.x < 0.5) {
+        float2 a = g0.xy, d = g0.zw - g0.xy;
+        float t = dot(p - a, d) / max(dot(d, d), 1.0e-6);
+        m = 1.0 - smoothstep(0.0, 1.0, t);
+    } else {
+        float2 d = p - g0.xy;
+        float u = dot(d, g0.zw) / max(dot(g0.zw, g0.zw), 1.0e-6);
+        float v = dot(d, g1.xy) / max(dot(g1.xy, g1.xy), 1.0e-6);
+        float r = sqrt(u * u + v * v);
+        float f = clamp(g1.z, 0.002, 1.0);
+        m = 1.0 - smoothstep(1.0 - f, 1.0, r);
+    }
+    if (g2.y > 0.5) m = 1.0 - m;
+    m *= g2.z;
+    return float4(m, m, m, 1.0);
+}
+
+/// Per-channel gain weighted by the mask, in log2 space: c · 2^(m · Δ). Linear light, so this
+/// is a physical exposure / filtration change. Works on premultiplied values directly
+/// (a gain commutes with premultiplication).
+float4 negLocalGain(coreimage::sample_t s, coreimage::sample_t m, float3 dlog) {
+    return float4(s.rgb * exp2(m.r * dlog), s.a);
+}
+
+/// Red tint where the mask is on, for showing the mask.
+float4 negMaskOverlay(coreimage::sample_t s, coreimage::sample_t m) {
+    if (s.a <= 0.0) return s;
+    float3 c = unpremul(s);
+    c = mix(c, float3(0.85, 0.02, 0.02), 0.6 * clamp(m.r, 0.0, 1.0));
+    return premul(c, s.a);
+}
+
 }
 }

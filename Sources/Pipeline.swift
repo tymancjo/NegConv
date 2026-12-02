@@ -213,9 +213,18 @@ enum Pipeline {
     /// → presence → sharpen. The mixer runs before presence so its per-colour luminance still sees
     /// colour when Saturation −100 turns the image black & white (B&W channel mixing).
     /// Sharpening is last, on the finished tones, so contrast changes don't re-shape its halos.
-    static func positive(_ framed: CIImage, _ r: EditRecipe, detailScale: CGFloat) -> CIImage {
-        let toned = presenced(colorMixed(curved(toned(inverted(framed, r.inversion), r.tone, r.paper),
-                                                r.curves), r.color), r.presence)
+    ///
+    /// Local adjustment layers (when `sourceSize` is given — the size of the decode `framed` was
+    /// made from, needed to place source-space masks): their gain right after the inversion, in
+    /// linear light before the paper curve; their saturation after presence.
+    static func positive(_ framed: CIImage, _ r: EditRecipe, detailScale: CGFloat,
+                         sourceSize: CGSize? = nil) -> CIImage {
+        let masks = activeLayerMasks(r.layers, extent: framed.extent,
+                                     space: sourceSize.map { LayerSpace(geometry: r.geometry, sourceSize: $0) })
+        let exposed = locallyExposed(inverted(framed, r.inversion), masks)
+        let toned = locallySaturated(
+            presenced(colorMixed(curved(toned(exposed, r.tone, r.paper), r.curves), r.color), r.presence),
+            masks)
             .cropped(to: framed.extent)     // nothing outside the frame, ever
         return sharpened(toned, r.sharpen, detailScale: detailScale)
     }
@@ -343,6 +352,9 @@ enum Kernels {
     static let clip: CIColorKernel = load("negClip")
     static let sharpLuma: CIColorKernel = load("negSharpLuma")
     static let sharpen: CIColorKernel = load("negSharpen")
+    static let layerMask: CIColorKernel = load("negLayerMask")
+    static let localGain: CIColorKernel = load("negLocalGain")
+    static let maskOverlay: CIColorKernel = load("negMaskOverlay")
 
     private static func loadGeneral(_ name: String) -> CIKernel {
         guard let url = Bundle.main.url(forResource: "default", withExtension: "metallib"),

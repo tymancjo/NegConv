@@ -29,6 +29,7 @@ struct PasteSettingsSheet: View {
                 Toggle("Saturation and vibrance", isOn: $model.pasteOptions.presence)
                 Toggle("Colour mixer", isOn: $model.pasteOptions.colorMix)
                 Toggle("Sharpening", isOn: $model.pasteOptions.sharpen)
+                Toggle("Layers (gradient and radial masks)", isOn: $model.pasteOptions.layers)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Shooting data").font(.subheadline).foregroundStyle(.secondary)

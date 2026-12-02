@@ -189,7 +189,8 @@ enum ThumbnailRenderer {
               let r = AppModel.measuredInversion(i.recipe, on: linear, rollBase: i.rollBase,
                                                  roll: i.analysis)
         else { return nil }
-        return render(Pipeline.positive(Pipeline.framed(linear, r), r, detailScale: 0))
+        return render(Pipeline.positive(Pipeline.framed(linear, r), r, detailScale: 0,
+                                                  sourceSize: linear.extent.size))
     }
 
     /// Downsize in linear light (Lanczos), then encode once to 8-bit sRGB for display.

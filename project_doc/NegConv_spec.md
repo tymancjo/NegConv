@@ -1,6 +1,6 @@
 # NegConv — macOS film negative converter (spec)
 
-_Last updated: 2026-12-02 · version 0.96 (build 11) · status: MVP 1 complete + Phase 2 (except B&W) · colour work: C1–C5 all done (see `NegConv_color_plan.md`) · 2026-11-17: colour mixer moved before Presence; inspector in workflow order; roll base + roll analysis; curves; v0.6: sharpening · v0.8: Canon/Fuji RAW · v0.9: grid view + thumbnails, Retag Exported Photos · v0.95: Capture One-style tool keys · v0.96: noise-robust auto points, Neutralise Base, crop ratio lock, auto levels._
+_Last updated: 2026-12-02 · version 0.97 (build 12) · status: MVP 1 complete + Phase 2 (except B&W) · colour work: C1–C5 all done (see `NegConv_color_plan.md`) · 2026-11-17: colour mixer moved before Presence; inspector in workflow order; roll base + roll analysis; curves; v0.6: sharpening · v0.8: Canon/Fuji RAW · v0.9: grid view + thumbnails, Retag Exported Photos · v0.95: Capture One-style tool keys · v0.96: noise-robust auto points, Neutralise Base, crop ratio lock, auto levels · v0.97: local adjustment layers (gradient / radial masks), copy/paste in the toolbar._
 
 ## Goal
 Native macOS app to convert camera-scanned film negatives (Nikon D810 / D750, 14-bit lossless NEF) into high-quality positives, with non-destructive editing.
@@ -24,6 +24,7 @@ Native macOS app to convert camera-scanned film negatives (Nikon D810 / D750, 14
    - **Roll**: pooled percentiles of all analysed frames (each frame weighs the same).
    - **Roll colour** (default for new frames): roll colour balance (per-channel deviation from the mean) fitted to the frame — white raised until no channel's white is below the frame's, black lowered until none is above the frame's. Neighbouring frames match; strongly coloured frames (sunsets) keep their colour without clipping.
    - Without a roll analysis, Roll / Roll colour fall back to Frame. Export resolves roll points itself, so unopened frames are right.
+5b. **Local adjustment layers — gain** (`negLayerMask` → `negLocalGain`) — per layer c · 2^(mask · Δlog2 RGB) from Exposure / Temperature / Tint, in linear light before the paper curve (= burning, dodging, filtration under the enlarger). Masks: linear (full effect at a, smoothstep to zero at b) or radial (ellipse, feather, invert), × opacity; generated per pixel from the destination coordinate. Mask points are stored in source coordinates and mapped to framed pixels with `Geometry.framedPoint` (rigid chain), so they survive later geometry changes. Layer **saturation** is blended in after Presence (step 9) through the same mask. Not applied in the Straighten view or to auto master levels.
 6. **Tone** (`negTone`) — linear gain (exposure × WB temp/tint) → optional **paper** print curve (log-log line of slope *grade* through mid-grey 0.18, soft shoulder into paper white, soft toe into paper black 10^−Dmax; same curve on R, G, B) → levels on γ 2.2 values (per channel, then master).
 7. **Curves** (`negCurves`, general `CIKernel` with a LUT sampler) — master + R/G/B curves on γ 2.2 values, monotone cubic (Fritsch–Carlson, no overshoot/reversals), flat beyond moved end points; baked on the CPU into a 1024-entry LUT holding master(channel(x)), linear interpolation, end-slope extrapolation outside 0…1. Skipped when identity. GPU vs CPU rel. error ≈ 5e-5.
 8. **Colour mixer** (`negColorMix`) — 8 bands, hue ±30° / saturation / luminance on γ-encoded HSV, interpolated between band centres, neutrals protected. Runs **before** Presence so per-colour luminance still works when Saturation −100 makes the image B&W (B&W channel mixing). The band eyedropper samples after curves, before the mixer.
@@ -64,7 +65,7 @@ Working colour space: extended linear sRGB, set explicitly once — never rely o
 - User test 2026-11-23 (74 Capture One JPEGs, in place): scanner data (X-T30, serial, 21 mm, "645 Yashica" preset caption) gone everywhere; open in 0.9: EXIF ISO, old thumbnail, IPTC time zone (fixed, re-test).
 
 ## Inspector order (workflow order, top → bottom)
-Histogram · RAW Decode (per roll, collapsed, summary in the header) · Geometry · Inversion (base, range, point source, density points) · Roll (analyse, exclude, roll points) · Reference · Exposure & White Balance · Paper · Levels · Curves · Colour Mixer · Presence · Sharpen · Spot Removal · Shooting Data · Scan Info.
+Histogram · RAW Decode (per roll, collapsed, summary in the header) · Geometry · Inversion (base, range, point source, density points) · Roll (analyse, exclude, roll points) · Reference · Exposure & White Balance · Layers · Paper · Levels · Curves · Colour Mixer · Presence · Sharpen · Spot Removal · Shooting Data · Scan Info.
 
 Follows the order you work in, which mostly follows the pipeline: geometry before inversion because auto density points are measured in the crop; Exposure/WB → Paper → Levels as in `negTone`; Mixer → Presence → Sharpen as in the pipeline. Exception: Spot Removal is first in the pipeline (source coordinates) but last in the panel — dust is cleaned on the finished positive.
 
@@ -93,7 +94,7 @@ Follows the order you work in, which mostly follows the pipeline: geometry befor
 | Space + drag pan in 1:1 | ✅ |
 | Copy / paste settings (selective, incl. point source), paste to whole roll | ✅ |
 | JSON sidecars (autosave, tolerant loading) + roll file | ✅ |
-| Release builds: 0.1, 0.2, 0.3 (roll analysis, curves, workflow-order inspector), 0.4 (before/after, clipping overlay, reference frame), 0.5 (shooting data in exports), 0.6 (sharpening), 0.8 (Canon/Fuji RAW), 0.9 (grid view, retag exports), 0.95 (tool keys), **0.96** (Neutralise Base, crop ratios, auto levels) | ✅ `./build_release.sh` → `dist/` |
+| Release builds: 0.1, 0.2, 0.3 (roll analysis, curves, workflow-order inspector), 0.4 (before/after, clipping overlay, reference frame), 0.5 (shooting data in exports), 0.6 (sharpening), 0.8 (Canon/Fuji RAW), 0.9 (grid view, retag exports), 0.95 (tool keys), 0.96 (Neutralise Base, crop ratios, auto levels), **0.97** (layers, toolbar copy/paste) | ✅ `./build_release.sh` → `dist/` |
 | Export TIFF 16-bit Adobe RGB / JPEG sRGB, resize, frame or roll | ✅ |
 | Curves (master + R/G/B, monotone spline, histogram behind, ⇧ fine drag, drag-off delete, paste option) | ✅ 2026-11-17 (v0.3) |
 | Before/after: hold `\` = plain inversion (geometry, spots, base, points kept; tone/paper/curves/mixer/presence/sharpening reset) | ✅ 2026-11-17 |
@@ -110,6 +111,9 @@ Follows the order you work in, which mostly follows the pipeline: geometry befor
 | Neutralise Base: solve RAW-decode temperature/tint so the film base decodes grey (blue channel no longer built from the matrix subtracting the orange mask → far less noise) | ✅ 2026-12-02 (v0.96, user-tested) |
 | Crop ratio lock: 3:2, 4:3, 6×4.5, 5:4, 7:5, 1:1, 16:9, orientation swap, snap on open | ✅ 2026-12-02 (v0.96, user-tested) |
 | Auto RGB levels: black / white / both, per-channel extremes at 0.05 % | ✅ 2026-12-02 (v0.96, user-tested) |
+| Local adjustment layers L1: gradient + radial masks, Exposure / Temp / Tint / Saturation / Opacity, on-image handles, M mask view, paste option (see `NegConv_layers_plan.md`) | ✅ 2026-12-02 (v0.97) |
+| Copy / Paste Settings buttons in the toolbar | ✅ 2026-12-02 (v0.97) |
+| Layers L3: brush masks | ⏳ optional |
 | Scan exposure meter (base vs clip) — needs raw sensor values; decoded-image version was wrong, removed | ⏳ needs raw access |
 | Compressed TIFF (Predictor 2 + Deflate) | ⏳ todo |
 | Output sharpening for downsized exports (export setting, radius in output pixels) | ⏳ optional |

@@ -33,7 +33,7 @@ Already configured in the project: Swift 5 mode, default actor isolation `noniso
 ```bash
 ./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon + Intel)
 ```
-Current version: **0.96** (build 11). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
+Current version: **0.97** (build 12). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
 
 ## Workflow (per roll)
 The inspector runs top → bottom in this order.
@@ -43,6 +43,7 @@ The inspector runs top → bottom in this order.
 4. Crop the other frames (paste crop with ⇧⌘V if the holder didn't move), then **Analyse Roll** in the Roll section (~2 s per frame). Exclude blank frames / test shots (**Exclude frame**, or right-click in the list).
    Points: **Roll colour** (default for new frames) = the roll's colour balance, fitted to each frame's range so no channel clips → neighbouring frames match, a sunset stays a sunset. **Frame** = each frame's own percentiles (old behaviour). **Roll** = identical points for the whole roll. Editing a density slider switches to manual.
 5. Exposure & white balance: **⇧W** click something neutral, then Exposure.
+   **Layers** (right below): local exposure / colour, like burning and dodging under the enlarger — the graduated ND you didn't have on the camera. **+ Gradient**: drag ● (full effect) and ○ (fade end) on the image, ◆ or the dashed midline moves it. **+ Radial**: ◆ move, ● size & angle, ○ width, Feather slider, **Outside** for a vignette. Per layer: Exposure, Temperature, Tint, Saturation, Opacity. **M** shows the mask in red. Applied in linear light right after the inversion, before the paper curve, so a burned-in sky rolls off naturally. Masks stay on the film through rotate / flip / straighten / re-crop; paste them to other frames with the **Layers** option of ⇧⌘V.
 6. Paper: turn on **Print on paper** for a print look — Grade (Soft/Normal/Hard) sets contrast around mid-grey, highlights roll off instead of clipping, Surface/Paper black sets how deep blacks go (matte = lifted). Brightness stays on Exposure.
 7. Levels: per channel, then RGB — trims on the print. **Auto RGB Black / White / Both**: darkest channel just to black, brightest just below clipping (midtone unchanged).
    Curves: RGB / R / G / B. Click to add a point (it lands on the curve), drag to move (hold ⇧ for fine), drag a point off the graph to remove it (red ring) or use −; end points move like levels black/white. In/Out shown 0–255. Histogram of the result behind the graph, other channels' curves shown faintly.
@@ -83,6 +84,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | ⇧⌥⌘W | Match white balance to reference |
 | ⇧W | White-balance picker |
 | ⌥⌘M | Colour-mixer picker |
+| M | Layers: show / hide the mask (opens the Layers tool on frames that have layers); ⌫ delete layer, Return / Esc done |
 | Q | Spot removal — click = spot, drag = brush stroke, ⇧-click = straight stroke, `[` `]` size, ⌫ delete, Return done |
 | Space + drag | Pan the 1:1 view (any tool; in the spot tool plain drag paints) |
 | hold Z or ⌥ | Loupe at cursor (⌥ + scroll/pinch or +/− for 100/200/400 %) |

@@ -54,7 +54,8 @@ extension AppModel {
         guard let selection, let decode = preview, decode.url == selection,
               !compareAppleDefault, recipe.inversion.isReady else { return nil }
         let r = recipe
-        return ThumbnailRenderer.render(Pipeline.positive(Pipeline.framed(decode.image, r), r, detailScale: 0))
+        return ThumbnailRenderer.render(Pipeline.positive(Pipeline.framed(decode.image, r), r, detailScale: 0,
+                                                                  sourceSize: decode.image.extent.size))
     }
 
     // MARK: - Keys

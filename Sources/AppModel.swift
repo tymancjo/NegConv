@@ -4,7 +4,7 @@ import Observation
 import SwiftUI
 
 enum EditTool: Equatable {
-    case none, crop, sampleBase, whiteBalance, straighten, spot, colorPick
+    case none, crop, sampleBase, whiteBalance, straighten, spot, colorPick, mask
 
     /// Tools that work on the uncropped negative (need to see the rebate / full frame).
     var showsNegative: Bool { self == .crop || self == .sampleBase }
@@ -238,6 +238,9 @@ final class AppModel {
     private(set) var showBefore = false
     /// Output clipping overlay (J): red highlights, blue shadows, in the export's colour space.
     var showClipping = false
+    /// Local adjustment layers: the one being edited, and the red mask view (M).
+    var selectedLayerID: UUID?
+    var showMask = false
 
     /// Recipe the positive is rendered with: the real one, or "before" while `\` is held.
     private var displayRecipe: EditRecipe { showBefore ? recipe.before : recipe }
@@ -288,7 +291,7 @@ final class AppModel {
             let full = Pipeline.straightened(Pipeline.oriented(Pipeline.spotted(decode.image, recipe.spots), g), g)
             guard recipe.inversion.isReady, !showNegative else { return full }
             return Pipeline.positive(full, displayRecipe, detailScale: CGFloat(decode.scale))
-        case .none, .whiteBalance, .spot, .colorPick:
+        case .none, .whiteBalance, .spot, .colorPick, .mask:
             return processed(decode.image, scale: CGFloat(decode.scale), clip: clip)
         }
     }
@@ -299,7 +302,13 @@ final class AppModel {
     private func processed(_ linear: CIImage, scale: CGFloat, clip: Bool) -> CIImage {
         let cropped = Pipeline.framed(linear, recipe)
         if showNegative || compareAppleDefault || !recipe.inversion.isReady { return cropped }
-        let positive = Pipeline.positive(cropped, displayRecipe, detailScale: scale)
+        var positive = Pipeline.positive(cropped, displayRecipe, detailScale: scale,
+                                         sourceSize: linear.extent.size)
+        if showMask, tool == .mask, let layer = selectedLayer {
+            positive = Pipeline.maskOverlay(positive, layer: layer,
+                                            space: LayerSpace(geometry: recipe.geometry,
+                                                              sourceSize: linear.extent.size))
+        }
         return clip ? Pipeline.clipWarning(positive, format: exportSettings.format) : positive
     }
 
@@ -586,7 +595,7 @@ final class AppModel {
     // MARK: - Straighten
 
     /// Width / height of the oriented frame (straighten works on this canvas).
-    private var orientedAspect: CGFloat? {
+    var orientedAspect: CGFloat? {
         orientedImage.map { $0.extent.width / max($0.extent.height, 1) }
     }
 
@@ -624,6 +633,7 @@ final class AppModel {
         var sharpen = true
         var paper = true
         var curves = true
+        var layers = false          // local adjustment layers (masks are in source coords)
         var shootingData = false    // lens, aperture, shutter, focal length (not date/caption)
     }
 
@@ -679,6 +689,7 @@ final class AppModel {
         if o.sharpen { r.sharpen = s.sharpen }
         if o.paper { r.paper = s.paper }
         if o.curves { r.curves = s.curves }
+        if o.layers { r.layers = s.layers.map { var l = $0; l.id = UUID(); return l } }
         if o.shootingData {
             r.meta.lens = s.meta.lens
             r.meta.aperture = s.meta.aperture
@@ -910,6 +921,8 @@ final class AppModel {
             tool = .none
             return true
         }
+
+        if isKey, handleLayerKey(event) { return true }
 
         // Spot tool keys: [ ] brush size, ⌫ delete selected, Return to finish.
         if tool == .spot, event.type == .keyDown {
@@ -1448,7 +1461,7 @@ final class AppModel {
         let framed = Pipeline.framed(linear, r)
         // No sharpening: the reference flash is for comparing colour and tone, and this decode's
         // scale isn't known here.
-        let positive = Pipeline.positive(framed, r, detailScale: 0)
+        let positive = Pipeline.positive(framed, r, detailScale: 0, sourceSize: linear.extent.size)
         guard let cg = RenderEngine.previewContext.createCGImage(
             positive, from: positive.extent, format: .RGBAh,
             colorSpace: RenderEngine.workingSpace, deferred: false) else { return }
