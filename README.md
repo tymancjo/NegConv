@@ -33,18 +33,18 @@ Already configured in the project: Swift 5 mode, default actor isolation `noniso
 ```bash
 ./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon + Intel)
 ```
-Current version: **0.95** (build 10). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
+Current version: **0.96** (build 11). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
 
 ## Workflow (per roll)
 The inspector runs top → bottom in this order.
 1. **⌘O** open the roll folder. **G** shows the roll as a contact sheet (grid) in place of the preview, **E** (or double-click / Return on a tile) goes back to editing; arrows move between frames. Unedited frames show the camera's embedded negative, edited ones a small positive that follows your edits. Keep RAW Decode settings fixed for the whole roll (top of the inspector, collapsed). **⌘I** Roll Info: camera, lens, film stock, box ISO / shot-at EI, development, date, location, credits — this (not the scan camera) goes into the exports.
-2. Rotate (**⌘[ ⌘]**), flip (**⌘F**), straighten (**L**, draw along a horizon/vertical), crop (**C**, Return to apply) — crop inside the image, excluding rebate and sprocket holes.
-3. **W** sample the film base on one frame: drag a box on clear rebate (not on sprocket holes). Then **Use for Whole Roll** — every frame without its own sample uses it.
+2. Rotate (**⌘[ ⌘]**), flip (**⌘F**), straighten (**L**, draw along a horizon/vertical), crop (**C**, Return to apply) — crop inside the image, excluding rebate and sprocket holes. Lock a print ratio in the crop bar (3:2, 4:3, 6×4.5, 5:4, 7:5, 1:1, 16:9; remembered across frames, ↔ swaps landscape/portrait); opening Crop snaps a frame to the locked ratio.
+3. **W** sample the film base on one frame: drag a box on clear rebate (not on sprocket holes). Then **Use for Whole Roll** — every frame without its own sample uses it. Then **Neutralise Base** (RAW Decode section): sets decode temperature/tint so the base decodes grey — much cleaner blue channel in dense skies (fewer speckles). Do it once per roll, before Analyse Roll.
 4. Crop the other frames (paste crop with ⇧⌘V if the holder didn't move), then **Analyse Roll** in the Roll section (~2 s per frame). Exclude blank frames / test shots (**Exclude frame**, or right-click in the list).
    Points: **Roll colour** (default for new frames) = the roll's colour balance, fitted to each frame's range so no channel clips → neighbouring frames match, a sunset stays a sunset. **Frame** = each frame's own percentiles (old behaviour). **Roll** = identical points for the whole roll. Editing a density slider switches to manual.
 5. Exposure & white balance: **⇧W** click something neutral, then Exposure.
 6. Paper: turn on **Print on paper** for a print look — Grade (Soft/Normal/Hard) sets contrast around mid-grey, highlights roll off instead of clipping, Surface/Paper black sets how deep blacks go (matte = lifted). Brightness stays on Exposure.
-7. Levels: per channel, then RGB — trims on the print.
+7. Levels: per channel, then RGB — trims on the print. **Auto RGB Black / White / Both**: darkest channel just to black, brightest just below clipping (midtone unchanged).
    Curves: RGB / R / G / B. Click to add a point (it lands on the curve), drag to move (hold ⇧ for fine), drag a point off the graph to remove it (red ring) or use −; end points move like levels black/white. In/Out shown 0–255. Histogram of the result behind the graph, other channels' curves shown faintly.
 8. Colour mixer: **⌥⌘M** click a colour (e.g. the sky) and shift its hue / saturation / luminance. Works in B&W too (it runs before Presence).
 9. Presence: **Vibrance** lifts muted colours (skin protected), **Saturation** scales all colour; both keep brightness (OkLab). Saturation −100 = B&W.
