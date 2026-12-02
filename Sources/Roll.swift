@@ -135,6 +135,29 @@ struct DensityHistogram {
 enum PointResolver {
     typealias Points = (black: SIMD3<Float>, white: SIMD3<Float>)
 
+    /// How far (density) a frame's own point may sit from the roll's before it is treated as a
+    /// measurement fault. Frames of one roll share film, development and scan setup, so their
+    /// black and white points differ by scene, but not by more than this; a frame point far
+    /// outside it (e.g. white 6.0 D from noise in a dense sky) is clamped to the limit.
+    static let frameDeviationLimit: Float = 0.6
+
+    static func limited(_ p: Points, roll: RollAnalysis) -> Points {
+        let l = SIMD3<Float>(repeating: frameDeviationLimit)
+        let black = simd_clamp(p.black, roll.dBlack - l, roll.dBlack + l)
+        let white = simd_max(simd_clamp(p.white, roll.dWhite - l, roll.dWhite + l), black + 0.05)
+        return (black, white)
+    }
+
+    /// True if frame points `p` (as resolved, source `.frame`) sit on the roll limit in any channel.
+    static func isAtLimit(_ p: Points, roll: RollAnalysis) -> Bool {
+        let l = frameDeviationLimit
+        for c in 0..<3 {
+            if abs(abs(p.white[c] - roll.dWhite[c]) - l) < 1e-4 { return true }
+            if abs(abs(p.black[c] - roll.dBlack[c]) - l) < 1e-4 { return true }
+        }
+        return false
+    }
+
     /// Does `source` need this frame's own percentiles?
     static func needsFramePoints(_ source: PointSource, roll: RollAnalysis?) -> Bool {
         roll == nil || source != .roll
@@ -150,8 +173,9 @@ enum PointResolver {
     /// channel's black ≤ the frame's. A strongly coloured frame (sunset) keeps its colour —
     /// its dominant channel reaches white, the others stay below — instead of clipping.
     /// (An earlier version centred the level on the mean, which clipped the dominant channel.)
-    static func resolve(_ source: PointSource, frame: Points?, roll: RollAnalysis?) -> Points? {
-        guard let roll else { return frame }
+    static func resolve(_ source: PointSource, frame rawFrame: Points?, roll: RollAnalysis?) -> Points? {
+        guard let roll else { return rawFrame }
+        let frame = rawFrame.map { limited($0, roll: roll) }
         switch source {
         case .frame:
             return frame

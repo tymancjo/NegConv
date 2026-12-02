@@ -66,14 +66,17 @@ namespace coreimage {
 /// Density inversion of a linear, camera-scanned colour negative.
 ///
 ///   T  = raw / base            transmittance relative to the film base (orange mask removed)
-///   D  = −log10(T)             density above base, ≥ 0 for image areas
+///   D  = −log10(T)             density above base, ≥ 0 for image areas, capped at 3.0
 ///   L  = 10^(slope·(D − dWhite)) back to scene-linear; dWhite maps to 1.0
 ///   L' = (L − lbp)/(1 − lbp)   linear black point; dBlack maps to 0.0
 ///
 /// slope = range / (dWhite − dBlack) per channel equalises the three dye layers' contrast,
 /// which is what removes most of the colour crossover. lbp = 10^(−range).
 float4 negInvert(sample_t s, float3 base, float3 dWhite, float3 slope, float lbp) {
-    float3 t = max(unpremul(s) / base, float3(1.0e-6));
+    // Transmittance floor 10^-3 = density cap 3.0 D above base (Analyzer.maxDensity). Real
+    // colour-negative dyes stay below that; anything lower is sensor noise or demosaic
+    // undershoot in very dense areas, which would otherwise invert to extreme speckles.
+    float3 t = max(unpremul(s) / base, float3(1.0e-3));
     float3 d = -log10(t);
     float3 L = exp10(slope * (d - dWhite));
     float3 o = (L - lbp) / (1.0 - lbp);

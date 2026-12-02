@@ -4,6 +4,33 @@ import simd
 /// Measurements on linear images (always in RenderEngine.workingSpace).
 enum Analyzer {
 
+    /// Highest density above base that NegConv believes. Colour-negative dyes stay below ~3 D;
+    /// lower transmittance than 10^-3 is sensor noise or demosaic undershoot. The inversion
+    /// kernel (`negInvert`) uses the same floor.
+    static let maxDensity: Float = 3.0
+    static let minTransmittance: Float = powf(10, -maxDensity)
+
+    /// Density above base of a linear value, capped at `maxDensity`.
+    @inline(__always) static func density(_ v: Float, base: Float) -> Float {
+        -log10f(max(v / base, minTransmittance))
+    }
+
+    /// Downscale for MEASUREMENTS: Gaussian pre-blur + bilinear resample. Unlike Lanczos this
+    /// never over- or undershoots, so a bright branch across a very dense sky cannot ring
+    /// a channel down to ~0 (which reads as an absurd density and hijacks the white point).
+    /// The blur (≈ one output pixel) also averages away most pixel-level sensor noise.
+    static func measurementDownscale(_ image: CIImage, maxEdge: CGFloat) -> CIImage {
+        let e = image.extent
+        let s = min(1, maxEdge / max(e.width, e.height))
+        guard s < 1 else { return image }
+        let sigma = 0.6 / s
+        return image.clampedToExtent()
+            .applyingGaussianBlur(sigma: sigma)
+            .cropped(to: e)
+            .samplingLinear()
+            .transformed(by: CGAffineTransform(scaleX: s, y: s))
+    }
+
     /// Mean linear RGB inside `rect` (pixels). Used for the film-base sample.
     static func average(_ image: CIImage, in rect: CGRect) -> SIMD3<Float>? {
         let r = rect.integral.intersection(image.extent)
@@ -113,12 +140,7 @@ enum Analyzer {
         guard e.width >= 4, e.height >= 4 else { return nil }
 
         // ~512 px long edge is plenty for percentiles and keeps this well under 50 ms.
-        let s = min(1, 512 / max(e.width, e.height))
-        var img = image
-        if s < 1 {
-            img = image.applyingFilter("CILanczosScaleTransform",
-                                       parameters: [kCIInputScaleKey: s, kCIInputAspectRatioKey: 1.0])
-        }
+        let img = measurementDownscale(image, maxEdge: 512)
         let ie = img.extent
         let x0 = ie.minX.rounded(.up), y0 = ie.minY.rounded(.up)
         let w = Int(ie.maxX.rounded(.down) - x0), h = Int(ie.maxY.rounded(.down) - y0)
@@ -132,7 +154,7 @@ enum Analyzer {
                 format: .RGBAf, colorSpace: RenderEngine.workingSpace)
         }
 
-        // Inset by a few pixels: Lanczos ringing at the crop edge.
+        // Inset by a few pixels: the blur pulls in clamped edge pixels at the crop border.
         let inset = 2
         var channels: [[Float]] = [[], [], []]
         for c in 0..<3 { channels[c].reserveCapacity(w * h) }
@@ -140,8 +162,7 @@ enum Analyzer {
             for x in inset..<(w - inset) {
                 let i = (y * w + x) * 4
                 for c in 0..<3 {
-                    let t = max(buf[i + c] / base[c], 1e-6)
-                    let d = -log10f(t)
+                    let d = density(buf[i + c], base: base[c])
                     if d.isFinite { channels[c].append(d) }
                 }
             }
@@ -164,16 +185,11 @@ enum Analyzer {
 
     /// Per-channel histogram of density above `base` over the cropped frame, normalised so each
     /// channel sums to 1 (every frame weighs the same when pooled). Same sampling as
-    /// `densityPoints`: ≤ 512 px long edge, 2 px inset against Lanczos ringing.
+    /// `densityPoints`: ≤ 512 px long edge (ringing-free downscale), 2 px inset at the crop edge.
     static func densityHistogram(_ image: CIImage, base: SIMD3<Float>) -> DensityHistogram? {
         let e = image.extent
         guard e.width >= 4, e.height >= 4 else { return nil }
-        let s = min(1, 512 / max(e.width, e.height))
-        var img = image
-        if s < 1 {
-            img = image.applyingFilter("CILanczosScaleTransform",
-                                       parameters: [kCIInputScaleKey: s, kCIInputAspectRatioKey: 1.0])
-        }
+        let img = measurementDownscale(image, maxEdge: 512)
         let ie = img.extent
         let x0 = ie.minX.rounded(.up), y0 = ie.minY.rounded(.up)
         let w = Int(ie.maxX.rounded(.down) - x0), h = Int(ie.maxY.rounded(.down) - y0)
@@ -194,7 +210,7 @@ enum Analyzer {
             for x in inset..<(w - inset) {
                 let i = (y * w + x) * 4
                 for c in 0..<3 {
-                    let d = -log10f(max(buf[i + c] / base[c], 1e-6))
+                    let d = density(buf[i + c], base: base[c])
                     guard d.isFinite else { continue }
                     let b = min(max(Int((d - DensityHistogram.dMin) * scale), 0), n - 1)
                     hist.counts[c][b] += 1

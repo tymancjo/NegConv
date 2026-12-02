@@ -606,7 +606,7 @@ struct InversionSection: View {
         } header: {
             Text("Inversion")
         } footer: {
-            Text("Points — Frame: this frame's 0.3 % / 99.7 % densities. Roll: the whole roll's. Roll colour: colour balance from the roll, fitted to the frame's range so no channel clips — neighbouring frames match. Editing a density slider switches to manual.")
+            Text("Points — Frame: this frame's 0.3 % / 99.7 % densities (kept within ±0.6 D of the roll's once the roll is analysed). Roll: the whole roll's. Roll colour: colour balance from the roll, fitted to the frame's range so no channel clips — neighbouring frames match. Editing a density slider switches to manual.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -628,6 +628,9 @@ struct InversionSection: View {
             case .stale: return "Auto · roll analysis out of date"
             case .current: break
             }
+        } else if model.rollAnalysisState == .current, let roll = model.rollAnalysis,
+                  PointResolver.isAtLimit((inv.dBlack, inv.dWhite), roll: roll) {
+            return "Auto · limited to roll ±\(String(format: "%.1f", PointResolver.frameDeviationLimit)) D"
         }
         return "Auto"
     }
