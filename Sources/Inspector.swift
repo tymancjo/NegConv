@@ -153,6 +153,13 @@ struct LevelsSection: View {
             ValueSlider(title: "White", value: binding.white, range: 0.4...1.5, format: "%.3f", defaultValue: 1)
 
             HStack {
+                Text("Auto RGB").foregroundStyle(.secondary)
+                Button("Black") { model.autoMasterLevels(white: false) }
+                    .help("RGB black so the darkest colour channel just reaches black (0.05 % of pixels).")
+                Button("White") { model.autoMasterLevels(black: false) }
+                    .help("RGB white so the brightest colour channel just stays below clipping (0.05 % of pixels).")
+                Button("Both") { model.autoMasterLevels() }
+                    .help("Auto black and white together. Midtone unchanged.")
                 Spacer()
                 Button("Reset Levels") { model.recipe.tone.levels = Levels() }
             }
@@ -200,7 +207,18 @@ struct RawDecodeSection: View {
                             range: -150...150, format: "%+.0f")
                 ValueSlider(title: "Exposure", value: $model.rollDecode.exposureEV,
                             range: -3...3, format: "%+.2f EV")
-                Button("Reset Decode Settings") { model.rollDecode = DecodeSettings() }
+                HStack {
+                    Button {
+                        model.neutraliseBase()
+                    } label: {
+                        Label("Neutralise Base", systemImage: "circle.lefthalf.filled")
+                    }
+                    .disabled(model.isNeutralising || model.baseSampleSource == nil)
+                    .help("Set Temperature and Tint so the sampled film base decodes grey. Cleaner blue channel in dense areas (skies). Uses this frame's base sample, else the roll base. Re-run Analyse Roll afterwards.")
+                    if model.isNeutralising { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Button("Reset Decode Settings") { model.rollDecode = DecodeSettings() }
+                }
                 Toggle("Compare: Apple default decode", isOn: $model.compareAppleDefault)
             } label: {
                 HStack {
@@ -215,7 +233,7 @@ struct RawDecodeSection: View {
             }
         } footer: {
             if expanded {
-                Text("Linear decode, no tone curve, sharpening or noise reduction. Only sets headroom before inversion — keep it fixed for the roll.")
+                Text("Linear decode, no tone curve, sharpening or noise reduction. Keep it fixed for the roll. Neutralise Base first: a grey base at decode keeps the blue channel clean.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

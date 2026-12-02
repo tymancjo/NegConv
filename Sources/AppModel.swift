@@ -245,6 +245,8 @@ final class AppModel {
     private(set) var preview: DecodedRaw?
     private(set) var isDecoding = false
     private(set) var errorMessage: String?
+    /// True while `neutraliseBase()` is solving the decode white balance.
+    private(set) var isNeutralising = false
 
     @ObservationIgnored private let decoder = RawDecoder()
     @ObservationIgnored private var decodeTask: Task<Void, Never>?
@@ -1614,5 +1616,116 @@ final class AppModel {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+}
+
+
+// MARK: - Neutralise film base in the RAW decode
+
+extension AppModel {
+    /// Frame + sample rect (source-normalised, y-up) used to neutralise: this frame's own base
+    /// sample, else the roll base on its frame.
+    var baseSampleSource: (url: URL, rect: CGRect)? {
+        if let sel = selection, let r = recipes[sel]?.inversion.baseRect { return (sel, r) }
+        if let rb = rollBase, let folder = folderURL {
+            return (folder.appendingPathComponent(rb.frame), rb.rect)
+        }
+        return nil
+    }
+
+    /// Set the roll's RAW-decode temperature/tint so the film base decodes neutral grey.
+    ///
+    /// Why: Apple's decoder applies white balance BEFORE its camera → RGB matrix. With the
+    /// orange mask left in, the matrix builds the blue channel largely by subtracting the big
+    /// red/green signals — in dense areas blue becomes a small difference of large noisy
+    /// numbers (noise, speckles, values near 0). With the base already grey at the sensor-WB
+    /// stage, the matrix mixes balanced signals and blue keeps its own SNR. The inversion still
+    /// divides by the base afterwards, so this changes noise, not the colour maths.
+    func neutraliseBase() {
+        guard !isNeutralising else { return }
+        guard let src = baseSampleSource else {
+            errorMessage = "Sample the film base first (Sample Base) — Neutralise uses that area."
+            return
+        }
+        isNeutralising = true
+        let start = rollDecode
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Self.solveNeutralDecode(url: src.url, rect: src.rect, start: start)
+            }.value
+            isNeutralising = false
+            guard let result else {
+                errorMessage = "Couldn't neutralise the base — is the sample area on clear film base?"
+                return
+            }
+            errorMessage = nil
+            rollDecode = result
+        }
+    }
+
+    /// Newton iteration on (mired, tint) with a finite-difference Jacobian, on small decodes.
+    /// Error: (ln B − ln R, ln G − mean(ln R, ln B)) of the sampled base → (0, 0).
+    nonisolated static func solveNeutralDecode(url: URL, rect: CGRect,
+                                               start: DecodeSettings) -> DecodeSettings? {
+        func settings(_ mired: Double, _ tint: Double) -> DecodeSettings {
+            var s = start
+            s.temperature = Float(1e6 / min(max(mired, 100), 500))     // 10000…2000 K (slider range)
+            s.tint = Float(min(max(tint, -150), 150))
+            return s
+        }
+        func measure(_ s: DecodeSettings) -> SIMD3<Float>? {
+            guard let img = try? RawDecoder.smallLinearImage(url: url, settings: s, maxLongEdge: 900)
+            else { return nil }
+            let e = img.extent
+            return Analyzer.average(img, in: CGRect(x: e.minX + rect.minX * e.width,
+                                                    y: e.minY + rect.minY * e.height,
+                                                    width: rect.width * e.width,
+                                                    height: rect.height * e.height))
+        }
+        func err(_ v: SIMD3<Float>) -> SIMD2<Double> {
+            let r = log(Double(v.x)), g = log(Double(v.y)), b = log(Double(v.z))
+            return SIMD2(b - r, g - (r + b) / 2)
+        }
+        var mired = 1e6 / Double(start.temperature)
+        var tint = Double(start.tint)
+        for _ in 0..<6 {
+            guard let v0 = measure(settings(mired, tint)) else { return nil }
+            let e0 = err(v0)
+            if abs(e0.x) < 0.01, abs(e0.y) < 0.01 { break }
+            let dm = 10.0, dt = 5.0
+            guard let v1 = measure(settings(mired + dm, tint)),
+                  let v2 = measure(settings(mired, tint + dt)) else { return nil }
+            let e1 = err(v1), e2 = err(v2)
+            let j11 = (e1.x - e0.x) / dm, j21 = (e1.y - e0.y) / dm
+            let j12 = (e2.x - e0.x) / dt, j22 = (e2.y - e0.y) / dt
+            let det = j11 * j22 - j12 * j21
+            guard abs(det) > 1e-12 else { return nil }
+            let stepM = -(j22 * e0.x - j12 * e0.y) / det
+            let stepT = -(-j21 * e0.x + j11 * e0.y) / det
+            mired = min(max(mired + max(-150, min(150, stepM)), 100), 500)
+            tint = min(max(tint + max(-60, min(60, stepT)), -150), 150)
+        }
+        return settings(mired, tint)
+    }
+}
+
+
+// MARK: - Auto levels
+
+extension AppModel {
+    /// Set the RGB master black/white so the picture spans the full range: darkest channel just
+    /// at black, brightest channel just below clipping (0.05 % each end). Midtone is kept.
+    /// Measured on the preview after inversion, exposure/WB, paper and per-channel levels —
+    /// exactly the input of the master levels.
+    func autoMasterLevels(black: Bool = true, white: Bool = true) {
+        guard let decode = preview, decode.url == selection, recipe.inversion.isReady else { return }
+        var r = recipe
+        r.tone.levels.master = ChannelLevels()
+        let toned = Pipeline.toned(Pipeline.inverted(Pipeline.framed(decode.image, r), r.inversion),
+                                   r.tone, r.paper)
+        guard let pts = Analyzer.autoLevels(toned) else { return }
+        // Endpoints are measured in the master's INPUT space, so each is independent of the other.
+        if black { recipe.tone.levels.master.black = min(max(pts.black, -0.2), 0.6) }
+        if white { recipe.tone.levels.master.white = min(max(pts.white, 0.4), 1.5) }
     }
 }

@@ -31,6 +31,46 @@ enum Analyzer {
             .transformed(by: CGAffineTransform(scaleX: s, y: s))
     }
 
+    /// Auto black/white for the RGB master levels: the γ 2.2 values where the darkest channel
+    /// reaches black and the brightest channel reaches white, so the full tonal range is used
+    /// without clipping colour. `image` is the toned positive with master levels at identity.
+    /// `clip` = fraction of pixels allowed past each end (on a blurred ~512 px copy, so a dust
+    /// speck or a single noisy pixel can't decide it).
+    static func autoLevels(_ image: CIImage, clip: Float = 0.0005) -> (black: Float, white: Float)? {
+        let img = measurementDownscale(image, maxEdge: 512)
+        let ie = img.extent
+        let x0 = ie.minX.rounded(.up), y0 = ie.minY.rounded(.up)
+        let w = Int(ie.maxX.rounded(.down) - x0), h = Int(ie.maxY.rounded(.down) - y0)
+        guard w > 8, h > 8 else { return nil }
+        var buf = [Float](repeating: 0, count: w * h * 4)
+        buf.withUnsafeMutableBytes { raw in
+            RenderEngine.previewContext.render(
+                img, toBitmap: raw.baseAddress!, rowBytes: w * 16,
+                bounds: CGRect(x: x0, y: y0, width: CGFloat(w), height: CGFloat(h)),
+                format: .RGBAf, colorSpace: RenderEngine.workingSpace)
+        }
+        func enc(_ v: Float) -> Float { v < 0 ? -powf(-v, 1 / 2.2) : powf(v, 1 / 2.2) }
+        var lows: [Float] = [], highs: [Float] = []
+        lows.reserveCapacity(w * h); highs.reserveCapacity(w * h)
+        let inset = 2
+        for y in inset..<(h - inset) {
+            for x in inset..<(w - inset) {
+                let i = (y * w + x) * 4
+                guard buf[i + 3] > 0.99 else { continue }          // straighten corners
+                let r = buf[i], g = buf[i + 1], b = buf[i + 2]
+                guard r.isFinite, g.isFinite, b.isFinite else { continue }
+                lows.append(enc(min(r, g, b)))
+                highs.append(enc(max(r, g, b)))
+            }
+        }
+        guard lows.count > 100 else { return nil }
+        lows.sort(); highs.sort()
+        let k = Int(Float(lows.count - 1) * clip)
+        let black = lows[k], white = highs[highs.count - 1 - k]
+        guard white - black > 0.05 else { return nil }
+        return (black, white)
+    }
+
     /// Mean linear RGB inside `rect` (pixels). Used for the film-base sample.
     static func average(_ image: CIImage, in rect: CGRect) -> SIMD3<Float>? {
         let r = rect.integral.intersection(image.extent)
