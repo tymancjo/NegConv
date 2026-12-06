@@ -1,6 +1,6 @@
 # NegConv — macOS film negative converter (spec)
 
-_Last updated: 2026-12-02 · version 0.97 (build 12) · status: MVP 1 complete + Phase 2 (except B&W) · colour work: C1–C5 all done (see `NegConv_color_plan.md`) · 2026-11-17: colour mixer moved before Presence; inspector in workflow order; roll base + roll analysis; curves; v0.6: sharpening · v0.8: Canon/Fuji RAW · v0.9: grid view + thumbnails, Retag Exported Photos · v0.95: Capture One-style tool keys · v0.96: noise-robust auto points, Neutralise Base, crop ratio lock, auto levels · v0.97: local adjustment layers (gradient / radial masks), copy/paste in the toolbar._
+_Last updated: 2026-12-06 · version 0.98 (build 13) · status: MVP 1 complete + Phase 2 (except B&W) · colour work: C1–C5 all done (see `NegConv_color_plan.md`) · 2026-11-17: colour mixer moved before Presence; inspector in workflow order; roll base + roll analysis; curves; v0.6: sharpening · v0.8: Canon/Fuji RAW · v0.9: grid view + thumbnails, Retag Exported Photos · v0.95: Capture One-style tool keys · v0.96: noise-robust auto points, Neutralise Base, crop ratio lock, auto levels · v0.97: local adjustment layers (gradient / radial masks), copy/paste in the toolbar · v0.98: Import Rolls from card._
 
 ## Goal
 Native macOS app to convert camera-scanned film negatives (Nikon D810 / D750, 14-bit lossless NEF) into high-quality positives, with non-destructive editing.
@@ -64,6 +64,13 @@ Working colour space: extended linear sRGB, set explicitly once — never rely o
 - `NegConv Retag.json` in the folder: roll metadata + per-frame include/overrides, saved on Retag.
 - User test 2026-11-23 (74 Capture One JPEGs, in place): scanner data (X-T30, serial, 21 mm, "645 Yashica" preset caption) gone everywhere; open in 0.9: EXIF ISO, old thumbnail, IPTC time zone (fixed, re-test).
 
+## Import rolls from card (v0.98)
+- Window **File → Import Rolls from Card…** (⇧⌘I). Source = card / DCIM / any folder (recursive, RAW extensions, sorted by EXIF DateTimeOriginal + SubSec, else file date); destination root remembered. Never writes to the source.
+- Names (`Import.swift`, `RollName`): folder `<scan date>_<cam>_<film>_<roll#>`, frames `<folder>_<NN>.<ext as on card>` (scan order, 2 digits, 3 above 99) — the Retag pattern, so `ParsedFrameName` reads them back. Codes ASCII letters/digits only. Roll # = max(last imported, highest folder in the destination) + 1, following rolls +1 unless set.
+- Rolls (`ImportPlan`): one roll by default; N = new roll starts here, merge with previous, X / Space = skip; optional split by capture gaps (1–10 min). Per roll: codes → `CameraAliases` (seeds FEa/FEb → Nikon FE, M645 → Mamiya M645 Pro; saved table wins) / `FilmNames`, Roll Info fields → `NegConv Roll.json` (only if absent).
+- Copy (`ImportCopy.swift`): `.<name>.partial`, 4 MB chunks hashed while read (SHA-256), fsync, read back + compare, source dates kept, `moveItem` (no overwrite); existing roll folder refused; preflight (codes, existing folders, free space). `NegConv Import.json` after every frame (original, capture time, size, sha256) → duplicates recognised by (name, size, capture second). Cancel leaves no partial files. Source read once (consistent bad card reads would not be caught).
+- Done: summary, Open Roll (main window), Show in Finder, Eject Card (ejectable volumes).
+
 ## Inspector order (workflow order, top → bottom)
 Histogram · RAW Decode (per roll, collapsed, summary in the header) · Geometry · Inversion (base, range, point source, density points) · Roll (analyse, exclude, roll points) · Reference · Exposure & White Balance · Layers · Paper · Levels · Curves · Colour Mixer · Presence · Sharpen · Spot Removal · Shooting Data · Scan Info.
 
@@ -94,7 +101,7 @@ Follows the order you work in, which mostly follows the pipeline: geometry befor
 | Space + drag pan in 1:1 | ✅ |
 | Copy / paste settings (selective, incl. point source), paste to whole roll | ✅ |
 | JSON sidecars (autosave, tolerant loading) + roll file | ✅ |
-| Release builds: 0.1, 0.2, 0.3 (roll analysis, curves, workflow-order inspector), 0.4 (before/after, clipping overlay, reference frame), 0.5 (shooting data in exports), 0.6 (sharpening), 0.8 (Canon/Fuji RAW), 0.9 (grid view, retag exports), 0.95 (tool keys), 0.96 (Neutralise Base, crop ratios, auto levels), **0.97** (layers, toolbar copy/paste) | ✅ `./build_release.sh` → `dist/` |
+| Release builds: 0.1, 0.2, 0.3 (roll analysis, curves, workflow-order inspector), 0.4 (before/after, clipping overlay, reference frame), 0.5 (shooting data in exports), 0.6 (sharpening), 0.8 (Canon/Fuji RAW), 0.9 (grid view, retag exports), 0.95 (tool keys), 0.96 (Neutralise Base, crop ratios, auto levels), 0.97 (layers, toolbar copy/paste), **0.98** (import rolls from card) | ✅ `./build_release.sh` → `dist/` |
 | Export TIFF 16-bit Adobe RGB / JPEG sRGB, resize, frame or roll | ✅ |
 | Curves (master + R/G/B, monotone spline, histogram behind, ⇧ fine drag, drag-off delete, paste option) | ✅ 2026-11-17 (v0.3) |
 | Before/after: hold `\` = plain inversion (geometry, spots, base, points kept; tone/paper/curves/mixer/presence/sharpening reset) | ✅ 2026-11-17 |
@@ -113,6 +120,7 @@ Follows the order you work in, which mostly follows the pipeline: geometry befor
 | Auto RGB levels: black / white / both, per-channel extremes at 0.05 % | ✅ 2026-12-02 (v0.96, user-tested) |
 | Local adjustment layers L1: gradient + radial masks, Exposure / Temp / Tint / Saturation / Opacity, on-image handles, M mask view, paste option (see `NegConv_layers_plan.md`) | ✅ 2026-12-02 (v0.97) |
 | Copy / Paste Settings buttons in the toolbar | ✅ 2026-12-02 (v0.97) |
+| Import Rolls from card (⇧⌘I): one folder per roll `date_cam_film_roll`, frames `…_NN` in scan order, manual roll marking (N / X), SHA-256-verified copy, `NegConv Import.json` + prefilled `NegConv Roll.json`, duplicates skipped, eject (see `NegConv_import_plan.md`) | ✅ 2026-12-06 (v0.98, not yet user-tested on a card) |
 | Layers L3: brush masks | ⏳ optional |
 | Scan exposure meter (base vs clip) — needs raw sensor values; decoded-image version was wrong, removed | ⏳ needs raw access |
 | Compressed TIFF (Predictor 2 + Deflate) | ⏳ todo |

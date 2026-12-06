@@ -192,6 +192,12 @@ enum HelpContent {
         "- Hold `\\` for **before** — the plain inversion (crop, spots, base and points kept; everything after is reset).",
         "- Press **J** for the **clipping overlay**: red = will export as pure white, blue = pure black, magenta = both. Tested in the export colour space, so out-of-gamut colours show too.",
         "- Tap **Z** (or ⌘1, or double-click) for 1:1; hold **Z** or **⌥** for a loupe at the cursor.",
+        "## Import rolls from a card",
+        "**File → Import Rolls from Card…** (⇧⌘I) copies the scan RAW files from a card into one folder per roll, named `<scan date>_<camera code>_<film>_<roll#>`, with frames `…_<roll#>_01.NEF`, `_02`, … in scan order. Nothing on the card is changed.",
+        "- The whole card starts as one roll. Click a frame and press **N** to start a new roll there, **X** or Space to skip a frame (test, holder or overview shots); ←/→ move. The Rolls menu can propose splits where scanning paused.",
+        "- Per roll: camera code (FEa, FEb, M645…) → make / model, film code → stock and box ISO, roll # (continues from the last import), scan date, and the Roll Info fields — written to the roll's `NegConv Roll.json`.",
+        "- Every file is copied under a temporary name, read back and checked against the card by SHA-256 before it gets its final name; existing files and folders are never overwritten. Files already imported are recognised and skipped.",
+        "- When done: Open Roll, Show in Finder, Eject Card.",
         "## Retag exported photos",
         "**File → Retag Exported Photos…** rewrites the metadata of JPEG / TIFF scans converted elsewhere (Capture One, Lightroom, older NegConv) so they describe the analog shot instead of the scanning camera.",
         "- Rolls come from file names `<date>_<camera code>_<film>_<roll#>_<frame#>` (date and camera code optional); camera code → make / model (remembered), film code → stock and box ISO, date from the name.",
@@ -277,6 +283,7 @@ enum HelpContent {
         ("⇧⌘C  ⇧⌘V", "Copy / paste settings"),
         ("⌘E  ⇧⌘E  ⌥⌘E", "Export frame / roll / export settings"),
         ("⌘I", "Roll Info (shooting data for the whole roll)"),
+        ("⇧⌘I", "Import rolls from a card"),
         ("Esc", "Exit current tool"),
         ("⌘?", "This help")
     ]
@@ -286,6 +293,7 @@ enum HelpContent {
         "`<name>.NEF.negconv.json` (or `.CR3`, `.RAF`, …) — the frame's recipe (incl. per-frame shooting data) plus the roll decode settings. Autosaved.",
         "## In the roll folder",
         "`NegConv Roll.json` — roll decode settings (authoritative), roll film base (frame, area, RGB), excluded frames, reference frame, roll info (shooting data) and the roll analysis (pooled density points + per-frame fingerprints for the “out of date” check).",
+        "`NegConv Import.json` — written by Import Rolls: which card file became which frame (original name, capture time, size, SHA-256); used to recognise files already imported.",
         "## In a folder of retagged exports",
         "`NegConv Retag.json` — roll info and per-frame overrides of the Retag window.",
         "## Exports",

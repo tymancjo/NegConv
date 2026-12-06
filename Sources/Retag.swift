@@ -64,12 +64,13 @@ enum CameraAliases {
     private static let key = "retagCameraAliases"
 
     static func load() -> [String: CameraAlias] {
+        // Built-in codes (`seeds`, Import.swift) fill in whatever the saved table lacks;
+        // a code the user has edited keeps the user's make/model.
         if let data = UserDefaults.standard.data(forKey: key),
            let a = try? JSONDecoder().decode([String: CameraAlias].self, from: data) {
-            return a
+            return a.merging(seeds) { saved, _ in saved }
         }
-        return ["FEa": CameraAlias(make: "Nikon", model: "FE"),
-                "FEb": CameraAlias(make: "Nikon", model: "FE")]
+        return seeds
     }
 
     static func save(_ aliases: [String: CameraAlias]) {

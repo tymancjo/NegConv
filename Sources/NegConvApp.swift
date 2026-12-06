@@ -35,6 +35,7 @@ struct NegConvApp: App {
                 Button("Show Exports in Finder") { model.revealExports() }
                     .disabled(model.lastExportFolder == nil)
                 Divider()
+                ImportMenuButton()
                 RetagMenuButton()
             }
             CommandGroup(before: .sidebar) {
@@ -99,6 +100,12 @@ struct NegConvApp: App {
                     .disabled(model.tool == .none)
             }
         }
+
+        Window(ImportWindow.title, id: ImportWindow.id) {
+            ImportView()
+                .environment(model)
+        }
+        .defaultSize(width: 1320, height: 820)
 
         Window(RetagWindow.title, id: RetagWindow.id) {
             RetagView()
