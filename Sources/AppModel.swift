@@ -133,6 +133,74 @@ final class AppModel {
     private(set) var exportStatus: String?
     private(set) var exportProgress: Double = 0
     private(set) var lastExportFolder: URL?
+    /// Export folder chosen for the open roll (`askPerRoll`); cleared when another roll opens.
+    private(set) var rollExportFolder: URL?
+    /// Last folder picked in the export panel (only a starting point for the next panel).
+    private static let lastExportBaseKey = "NegConv.lastExportBase"
+
+    // MARK: Export presets
+
+    var exportPresets = ExportPreset.loadAll() {
+        didSet { if oldValue != exportPresets { ExportPreset.saveAll(exportPresets) } }
+    }
+
+    /// The preset matching the current format/quality/size, if any.
+    var currentExportPreset: ExportPreset? {
+        exportPresets.first { $0.output == exportSettings.output }
+    }
+
+    func applyExportPreset(_ p: ExportPreset) { exportSettings.output = p.output }
+
+    func saveExportPreset(named name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return }
+        exportPresets.removeAll { $0.name == n }
+        exportPresets.append(ExportPreset(name: n, output: exportSettings.output))
+    }
+
+    func deleteExportPreset(_ p: ExportPreset) { exportPresets.removeAll { $0.id == p.id } }
+
+    // MARK: Export destination
+
+    /// Folder panel for the open roll's exports. Returns nil if cancelled.
+    private func askExportFolder() -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Export Here"
+        let roll = folderURL?.lastPathComponent ?? "this roll"
+        panel.message = exportSettings.subfolderPerRoll
+            ? "Choose where to export \(roll). A subfolder “\(roll)” is created inside."
+            : "Choose where to export \(roll)."
+        if let path = UserDefaults.standard.string(forKey: Self.lastExportBaseKey) {
+            panel.directoryURL = URL(fileURLWithPath: path, isDirectory: true)
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        UserDefaults.standard.set(url.path, forKey: Self.lastExportBaseKey)
+        rollExportFolder = url
+        return url
+    }
+
+    /// Pick a different export folder for the open roll.
+    func changeExportFolder() {
+        guard folderURL != nil, !isExporting else { return }
+        _ = askExportFolder()
+    }
+
+    /// Output folder for this export, asking if needed. nil = cancelled.
+    private func exportDirectory(rollFolder folder: URL) -> URL? {
+        switch exportSettings.destination {
+        case .nextToRaws:
+            return folder.appendingPathComponent("NegConv Export", isDirectory: true)
+        case .askPerRoll:
+            guard let base = rollExportFolder ?? askExportFolder() else { return nil }
+            return exportSettings.subfolderPerRoll
+                ? base.appendingPathComponent(folder.lastPathComponent, isDirectory: true)
+                : base
+        }
+    }
 
     /// Frames that can be exported: edited, with a base of their own or a roll base.
     var exportableCount: Int { files.filter(canExport).count }
@@ -159,7 +227,7 @@ final class AppModel {
     private func export(_ urls: [URL]) {
         guard let folder = folderURL, !isExporting else { return }
         flushSaves()
-        let outDir = folder.appendingPathComponent("NegConv Export", isDirectory: true)
+        guard let outDir = exportDirectory(rollFolder: folder) else { return }
         do {
             try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         } catch {
@@ -625,7 +693,7 @@ final class AppModel {
 
     // MARK: - Copy / paste settings
 
-    struct PasteOptions: Equatable {
+    struct PasteOptions: Equatable, Codable {
         var mode = true             // negative scan / digital positive
         var orientation = true      // 90° turns, flip, straighten
         var crop = false
@@ -641,11 +709,62 @@ final class AppModel {
         var curves = true
         var layers = false          // local adjustment layers (masks are in source coords)
         var shootingData = false    // lens, aperture, shutter, focal length (not date/caption)
+
+        init() {}
+
+        /// Tolerant decoding (saved presets): a missing key keeps its default.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            func b(_ k: CodingKeys, _ d: Bool) throws -> Bool { try c.decodeIfPresent(Bool.self, forKey: k) ?? d }
+            let d = PasteOptions()
+            mode = try b(.mode, d.mode)
+            orientation = try b(.orientation, d.orientation)
+            crop = try b(.crop, d.crop)
+            baseArea = try b(.baseArea, d.baseArea)
+            inversion = try b(.inversion, d.inversion)
+            exposure = try b(.exposure, d.exposure)
+            whiteBalance = try b(.whiteBalance, d.whiteBalance)
+            levels = try b(.levels, d.levels)
+            colorMix = try b(.colorMix, d.colorMix)
+            presence = try b(.presence, d.presence)
+            sharpen = try b(.sharpen, d.sharpen)
+            paper = try b(.paper, d.paper)
+            curves = try b(.curves, d.curves)
+            layers = try b(.layers, d.layers)
+            shootingData = try b(.shootingData, d.shootingData)
+        }
+
+        /// Defaults for a new development preset: the look, not the frame-specific parts.
+        static var presetDefaults: PasteOptions {
+            var o = PasteOptions()
+            o.orientation = false
+            o.baseArea = false
+            return o
+        }
     }
 
     private(set) var clipboard: EditRecipe?
     var pasteOptions = PasteOptions()
     var isPasteSheetShown = false
+
+    /// Saved development presets (see DevPresets.swift).
+    var devPresets: [DevPreset] = DevPresetStore.loadAll()
+    var isSavePresetSheetShown = false
+
+    func saveDevPreset(named name: String, options: PasteOptions) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return }
+        var r = recipe
+        r.spots = []                    // never part of a preset
+        r.inversion.base = nil          // each frame measures its own base
+        do {
+            try DevPresetStore.save(name: n, file: .init(options: options, recipe: r))
+            isSavePresetSheetShown = false
+            reloadDevPresets()
+        } catch {
+            errorMessage = "Couldn't save preset “\(n)”: \(error.localizedDescription)"
+        }
+    }
 
     func copySettings() { clipboard = recipe }
 
@@ -656,14 +775,19 @@ final class AppModel {
 
     func pasteSettings(toAll: Bool) {
         guard let src = clipboard else { return }
-        let targets = toAll ? files : (selection.map { [$0] } ?? [])
-        for url in targets { recipes[url] = pasted(src, into: recipes[url] ?? EditRecipe()) }
         isPasteSheetShown = false
+        applySettings(src, options: pasteOptions, toAll: toAll)
+    }
+
+    /// Paste `src` (clipboard or a development preset) into the selected frame or the whole roll.
+    func applySettings(_ src: EditRecipe, options: PasteOptions, toAll: Bool) {
+        let targets = toAll ? files : (selection.map { [$0] } ?? [])
+        for url in targets { recipes[url] = pasted(src, into: recipes[url] ?? EditRecipe(), options: options) }
         refreshInversion()          // current frame now; others re-measure when opened
     }
 
-    private func pasted(_ s: EditRecipe, into target: EditRecipe) -> EditRecipe {
-        let o = pasteOptions
+    private func pasted(_ s: EditRecipe, into target: EditRecipe, options: PasteOptions? = nil) -> EditRecipe {
+        let o = options ?? pasteOptions
         var r = target
         if o.mode { r.source = s.source }
         if o.orientation {
@@ -820,6 +944,18 @@ final class AppModel {
     private var currentKey: FullResKey? {
         selection.map { FullResKey(url: $0, settings: rollDecode.forFrame(recipe),
                                    mode: compareAppleDefault ? .appleDefault : .neutralLinear) }
+    }
+
+    /// Frame of the preview in window coordinates (SwiftUI global, top-left origin).
+    @ObservationIgnored var previewFrameInWindow: CGRect = .null
+
+    /// Scroll/pinch pan or zoom the photo only when the pointer is over the preview, so the
+    /// inspector and the filmstrip still scroll normally while the photo is zoomed in.
+    private func isOverPreview(_ event: NSEvent) -> Bool {
+        guard let content = event.window?.contentView else { return false }
+        let p = event.locationInWindow
+        let topLeft = CGPoint(x: p.x, y: content.bounds.height - p.y)
+        return previewFrameInWindow.contains(topLeft)
     }
 
     func updateHover(_ point: CGPoint?, viewSize: CGSize) {
@@ -1038,7 +1174,7 @@ final class AppModel {
             stepZoom(c == "=" || c == "+" ? 1 : -1)
             return true
         // Trackpad pinch: zoom the loupe or the 1:1 view.
-        case .magnify where magnifierActive:
+        case .magnify where magnifierActive && isOverPreview(event):
             scrollAccumulator += event.magnification * 6
             if abs(scrollAccumulator) >= 1 {
                 stepZoom(scrollAccumulator > 0 ? 1 : -1)
@@ -1046,12 +1182,12 @@ final class AppModel {
             }
             return true
         // 1:1 view: two-finger scroll pans.
-        case .scrollWheel where actualSize:
+        case .scrollWheel where actualSize && isOverPreview(event):
             let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
             pan(byScroll: event.scrollingDeltaX * k, event.scrollingDeltaY * k)
             return true
         // Loupe (e.g. with Option held, which palm rejection allows): scroll steps the zoom.
-        case .scrollWheel where isLoupeVisible:
+        case .scrollWheel where isLoupeVisible && isOverPreview(event):
             scrollAccumulator += event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 12 : event.scrollingDeltaY
             if abs(scrollAccumulator) >= 1 {
                 stepZoom(scrollAccumulator > 0 ? 1 : -1)
@@ -1631,6 +1767,7 @@ final class AppModel {
         folderURL = url
         tool = .none
         exportStatus = nil
+        rollExportFolder = nil
         let items = (try? FileManager.default.contentsOfDirectory(
             at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         files = items

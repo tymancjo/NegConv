@@ -30,13 +30,25 @@ struct NegConvApp: App {
                 Button("Roll Info…") { model.isRollInfoShown = true }
                     .keyboardShortcut("i")
                     .disabled(model.folderURL == nil)
+                Menu("Export Preset") {
+                    ForEach(model.exportPresets) { p in
+                        Toggle(p.name, isOn: Binding(get: { model.currentExportPreset?.id == p.id },
+                                                     set: { _ in model.applyExportPreset(p) }))
+                    }
+                }
                 Button("Export Settings…") { model.isExportSettingsShown = true }
                     .keyboardShortcut("e", modifiers: [.command, .option])
+                Button("Choose Export Folder for Roll…") { model.changeExportFolder() }
+                    .disabled(model.folderURL == nil || model.isExporting
+                              || model.exportSettings.destination != .askPerRoll)
                 Button("Show Exports in Finder") { model.revealExports() }
                     .disabled(model.lastExportFolder == nil)
                 Divider()
                 ImportMenuButton()
                 RetagMenuButton()
+            }
+            CommandGroup(after: .sidebar) {
+                ColouredInspectorToggle()
             }
             CommandGroup(before: .sidebar) {
                 // Bare G / E are handled by the key monitor (not while typing in a field).
@@ -54,6 +66,29 @@ struct NegConvApp: App {
                 Button("Paste Settings…") { model.showPasteSheet() }
                     .keyboardShortcut("v", modifiers: [.command, .shift])
                     .disabled(model.clipboard == nil)
+                Divider()
+                Button("Save Settings as Preset…") { model.showSavePresetSheet() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(model.selection == nil)
+                Menu("Apply Preset") {
+                    ForEach(model.devPresets) { p in
+                        Button(p.name) { model.applyDevPreset(p, toAll: false) }
+                    }
+                }
+                .disabled(model.devPresets.isEmpty || model.selection == nil)
+                Menu("Apply Preset to Whole Roll") {
+                    ForEach(model.devPresets) { p in
+                        Button(p.name) { model.applyDevPreset(p, toAll: true) }
+                    }
+                }
+                .disabled(model.devPresets.isEmpty || model.files.isEmpty)
+                Menu("Delete Preset") {
+                    ForEach(model.devPresets) { p in
+                        Button(p.name) { model.deleteDevPreset(p) }
+                    }
+                }
+                .disabled(model.devPresets.isEmpty)
+                Button("Show Presets Folder") { model.showPresetsFolder() }
             }
             CommandMenu("Image") {
                 Button("Rotate Left") { model.rotateCounterClockwise() }
@@ -120,5 +155,13 @@ struct NegConvApp: App {
             HelpView()
         }
         .defaultSize(width: 820, height: 640)
+    }
+}
+
+/// View ▸ Coloured Inspector Sections.
+struct ColouredInspectorToggle: View {
+    @AppStorage(InspectorTint.storageKey) private var enabled = true
+    var body: some View {
+        Toggle("Coloured Inspector Sections", isOn: $enabled)
     }
 }

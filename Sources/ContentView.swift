@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import simd
 
@@ -49,6 +50,10 @@ struct ContentView: View {
                 if model.magnifierTool {
                     MagnifierInteraction(viewSize: geo.size)
                 }
+                Color.clear
+                    .allowsHitTesting(false)
+                    .onAppear { model.previewFrameInWindow = geo.frame(in: .global) }
+                    .onChange(of: geo.frame(in: .global)) { _, f in model.previewFrameInWindow = f }
                 if let oriented = model.orientedImage {
                     switch model.tool {
                     case .crop:
@@ -123,6 +128,9 @@ struct ContentView: View {
                         if !model.isExporting {
                             Button("Show in Finder") { model.revealExports() }
                                 .disabled(model.lastExportFolder == nil)
+                            if model.exportSettings.destination == .askPerRoll {
+                                Button("Change Folder…") { model.changeExportFolder() }
+                            }
                             Button {
                                 model.dismissExportStatus()
                             } label: { Image(systemName: "xmark") }
@@ -172,6 +180,12 @@ struct ContentView: View {
         }
         .sheet(isPresented: $model.isExportSettingsShown) {
             ExportSettingsSheet()
+        }
+        .sheet(isPresented: $model.isSavePresetSheetShown) {
+            SavePresetSheet()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.reloadDevPresets()        // picks up renames/deletes made in Finder
         }
         .onAppear { keyMonitor.start(model) }
         .onDisappear { keyMonitor.stop() }
@@ -261,6 +275,12 @@ struct ContentView: View {
                     Section(model.exportSettings.summary) {
                         Button("Export Frame (⌘E)") { model.exportCurrentFrame() }
                         Button("Export Roll — \(model.exportableCount) frames (⇧⌘E)") { model.exportRoll() }
+                    }
+                    Section("Preset") {
+                        ForEach(model.exportPresets) { p in
+                            Toggle(p.name, isOn: Binding(get: { model.currentExportPreset?.id == p.id },
+                                                         set: { _ in model.applyExportPreset(p) }))
+                        }
                     }
                     Divider()
                     Button("Export Settings… (⌥⌘E)") { model.isExportSettingsShown = true }

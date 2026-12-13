@@ -251,10 +251,11 @@ enum HelpContent {
             "Shooting Data (near the bottom): date & time, aperture, shutter (`1/125`, `2s`), lens, focal length, caption per frame — empty fields use the roll info."
         ]),
         HelpStep(title: "Copy to other frames", body: [
-            "**⇧⌘C** copy settings → next frame **⇧⌘V** (choose what to paste, or Paste to All Frames)."
+            "**⇧⌘C** copy settings → next frame **⇧⌘V** (choose what to paste, or Paste to All Frames).",
+            "**⇧⌘S** saves the settings as a named **preset** (e.g. per film stock); **Edit → Apply Preset** (one frame or the whole roll). Presets are files in the Presets folder (Edit → Show Presets Folder): rename or delete them in Finder."
         ]),
         HelpStep(title: "Export", body: [
-            "**⌘E** exports the frame, **⇧⌘E** the roll, into `NegConv Export/`. Format and size: **⌥⌘E**."
+            "**⌘E** exports the frame, **⇧⌘E** the roll. The first export of a roll asks for a folder (a subfolder named after the roll is created inside) and later exports of that roll go there; **Change Folder…** picks another. Format, size, presets and destination: **⌥⌘E**; switch presets in the Export menu."
         ]),
         HelpStep(title: "Digital photos (Positive mode)", body: [
             "For ordinary digital RAWs: pick **Positive** at the top of the inspector, or **Roll ▸ Set Whole Roll to Positive**. No film base, no inversion.",
@@ -285,6 +286,7 @@ enum HelpContent {
         ("hold Z or ⌥", "Loupe at cursor (⌥ + scroll/pinch or +/− for 100 / 200 / 400 %)"),
         ("Z, ⌘1, dbl-click", "1:1 view (drag/scroll to pan, pinch or +/− to zoom, Esc to fit)"),
         ("⇧⌘C  ⇧⌘V", "Copy / paste settings"),
+        ("⇧⌘S", "Save settings as preset"),
         ("⌘E  ⇧⌘E  ⌥⌘E", "Export frame / roll / export settings"),
         ("⌘I", "Roll Info (shooting data for the whole roll)"),
         ("⇧⌘I", "Import rolls from a card"),
@@ -301,7 +303,7 @@ enum HelpContent {
         "## In a folder of retagged exports",
         "`NegConv Retag.json` — roll info and per-frame overrides of the Retag window.",
         "## Exports",
-        "`NegConv Export/<name>.tif | .jpg`",
+        "`<chosen folder>/<roll>/<name>.tif | .jpg` (or `NegConv Export/` next to the RAWs, if set)",
         "- **TIFF**: 16-bit RGB, Adobe RGB (1998), uncompressed.",
         "- **JPEG**: 8-bit sRGB.",
         "Both carry the analog shooting data: Make / Model / Lens / ISO (EI) / f / shutter / date taken, description + IPTC caption (caption — film — development — notes), IPTC keywords (film stock + yours), location, artist, copyright, local time-zone offsets. The scan itself appears only as Software, DateTimeDigitized and `Scan of <NEF>` in the user comment."

@@ -37,7 +37,7 @@ struct LayersSection: View {
                 editor(i)
             }
         } header: {
-            Text("Layers")
+            InspectorHeader("Layers")
         } footer: {
             Text("Local exposure and colour, like burning, dodging and filtering under the enlarger. Applied in linear light before the paper curve, so burned-in skies roll off naturally. M shows the mask.")
                 .font(.caption)

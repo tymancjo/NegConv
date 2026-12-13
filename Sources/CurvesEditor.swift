@@ -56,7 +56,7 @@ struct CurvesSection: View {
                 .disabled(model.recipe.curves.isIdentity)
             }
         } header: {
-            Text("Curves")
+            InspectorHeader("Curves")
         } footer: {
             Text("On the print, after levels; per-channel curves first, then RGB. Click to add a point, drag to move (hold ⇧ for fine), drag a point off the graph to remove it. In/Out on a 0–255 scale.")
                 .font(.caption)

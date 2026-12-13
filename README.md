@@ -33,7 +33,7 @@ Already configured in the project: Swift 5 mode, default actor isolation `noniso
 ```bash
 ./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon + Intel)
 ```
-Current version: **0.99** (build 14). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
+Current version: **1.0** (build 15). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
 
 ## Workflow (per roll)
 The inspector runs top → bottom in this order.
@@ -54,8 +54,8 @@ The inspector runs top → bottom in this order.
    Match frames: once one frame looks right, pin it as **reference** (**⇧R**, Reference section). On the next frames show it **side by side** (**⌥⌘R**) or hold **R** to flash it in place, and use **Match WB to Reference** (**⇧⌥⌘W**) to copy its colour balance (neutral midtones; exposure untouched).
 10. Dust: **Q**, click specks; **drag to paint** along hairs/scratches; **⇧-click** draws a straight stroke from the last spot (hold ⌥ for the 100 % loupe, space+drag pans at 1:1).
     Per frame (Shooting Data section, near the bottom): date & time, aperture, shutter (`1/125`, `2s`), lens, focal length, caption — empty fields use the roll info.
-11. **⇧⌘C** copy settings → next frame **⇧⌘V** (choose what to paste, or Paste to All Frames).
-12. **⌘E** export frame / **⇧⌘E** export roll → `NegConv Export/`. Format and size: **⌥⌘E**.
+11. **⇧⌘C** copy settings → next frame **⇧⌘V** (choose what to paste, or Paste to All Frames). **⇧⌘S** saves the settings as a named **development preset** (e.g. per film stock) with the same group checkboxes; **Edit → Apply Preset** / **Apply Preset to Whole Roll**. Presets are JSON files (Edit → Show Presets Folder), renamed or deleted in Finder.
+12. **⌘E** export frame / **⇧⌘E** export roll. The first export of a roll asks for a folder (a subfolder named after the roll is created inside, optional) and later exports of that roll go there; **Change Folder…** on the status bar picks another. Or set "Next to the RAW files" (`NegConv Export/`) in **⌥⌘E**. **Export presets** (Master TIFF 16-bit, Web JPEG 2048, your own) switch format/quality/size in one click from the Export menu.
 
 ## Digital photos (Positive mode)
 NegConv can also edit ordinary digital RAW photos, not only film scans. Open the folder, then pick **Positive** at the top of the inspector (or **Roll ▸ Set Whole Roll to Positive** for the whole folder). For a positive frame:
@@ -97,6 +97,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | hold Z or ⌥ | Loupe at cursor (⌥ + scroll/pinch or +/− for 100/200/400 %) |
 | tap Z, ⌘1, double-click | 1:1 view (drag/scroll to pan, pinch or +/− to zoom, Esc to fit) |
 | ⇧⌘C / ⇧⌘V | Copy / paste settings |
+| ⇧⌘S | Save settings as preset |
 | ⌘E / ⇧⌘E / ⌥⌘E | Export frame / roll / export settings |
 | ⌘I | Roll Info (shooting data for the whole roll) |
 | Esc | Exit current tool |
@@ -110,7 +111,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 - `NegConv Roll.json` — roll decode settings (authoritative), roll base (frame, area, RGB), excluded frames, reference frame, roll info (shooting data), roll analysis (pooled points + per-frame fingerprints for the "out of date" check).
 - `NegConv Retag.json` (in a folder of exports) — roll info and per-frame overrides of the Retag window.
 - Thumbnails of edited frames are cached in `~/Library/Containers/<app>/Data/Library/Caches/…/Thumbnails/` (safe to delete).
-- `NegConv Export/<name>.tif|jpg` — exports. TIFF: 16-bit RGB, Adobe RGB (1998), uncompressed. JPEG: 8-bit sRGB. Both carry the analog shooting data: Make/Model/Lens/ISO (EI)/f/shutter/date taken, description + IPTC caption (caption — film — development — notes), IPTC keywords (film stock + yours), location, artist, copyright, local time-zone offsets; the scan only as Software, DateTimeDigitized and "Scan of <NEF>" in the user comment.
+- `<export folder>/<roll>/<name>.tif|jpg` (or `NegConv Export/` next to the RAWs) — exports. TIFF: 16-bit RGB, Adobe RGB (1998), uncompressed. JPEG: 8-bit sRGB. Both carry the analog shooting data: Make/Model/Lens/ISO (EI)/f/shutter/date taken, description + IPTC caption (caption — film — development — notes), IPTC keywords (film stock + yours), location, artist, copyright, local time-zone offsets; the scan only as Software, DateTimeDigitized and "Scan of <NEF>" in the user comment.
 
 ## Code map
 | File | Role |
@@ -124,7 +125,9 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | `Roll.swift` | Roll file (`RollBase`, `RollAnalysis`, reference), density-histogram pooling/percentiles, `PointResolver` (Frame / Roll / Roll colour), stable fingerprints |
 | `EditRecipe.swift` | Recipe model (decode, geometry, inversion incl. point source, tone, paper, presence, sharpen, colour, spots) + tolerant decoding |
 | `AppModel.swift` | App state, tools, loupe/1:1, space-pan, brush painting, autosave, roll base & roll analysis, before/after & clipping, reference frame (render, flash, Match WB), export orchestration |
-| `Exporter.swift`, `ExportSettings.swift` | Full-res render (RGBAf) and TIFF/JPEG writing; resolves roll points at export |
+| `Exporter.swift`, `ExportSettings.swift` | Full-res render (RGBAf) and TIFF/JPEG writing; resolves roll points at export; export settings, presets and destination |
+| `DevPresets.swift` | Development presets (JSON files in Application Support), Save Preset sheet, shared paste-option toggles |
+| `InspectorTint.swift` | Optional colour-coded inspector section headers |
 | `ShootingData.swift` | `RollMetadata`, `FrameMetadata` (tolerant decoding, shutter parsing), `ExportMetadata` (EXIF/TIFF/IPTC dictionary for exports) |
 | `ShootingDataViews.swift` | Roll Info sheet (`RollMetadataSections`, shared with Retag), Shooting Data inspector section |
 | `Sidecar.swift` | JSON sidecar load/save |

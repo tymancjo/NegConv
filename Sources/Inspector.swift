@@ -58,19 +58,19 @@ struct InspectorView: View {
                 }
 
                 if !model.recipe.isPositive {
-                    InversionSection()
-                    RollSection()
+                    InversionSection().inspectorTint(InspectorTint.inversion)
+                    RollSection().inspectorTint(InspectorTint.inversion)
                 }
                 ReferenceSection()
-                ExposureSection()
-                LayersSection()
-                PaperSection()
-                LevelsSection()
-                CurvesSection()
-                ColorMixSection()
-                PresenceSection()
-                SharpenSection()
-                SpotSection()
+                ExposureSection().inspectorTint(InspectorTint.exposure)
+                LayersSection().inspectorTint(InspectorTint.layers)
+                PaperSection().inspectorTint(InspectorTint.tone)
+                LevelsSection().inspectorTint(InspectorTint.tone)
+                CurvesSection().inspectorTint(InspectorTint.tone)
+                ColorMixSection().inspectorTint(InspectorTint.color)
+                PresenceSection().inspectorTint(InspectorTint.color)
+                SharpenSection().inspectorTint(InspectorTint.detail)
+                SpotSection().inspectorTint(InspectorTint.detail)
                 ShootingDataSection()
 
                 Section("Scan Info") {
@@ -131,7 +131,7 @@ struct ExposureSection: View {
                 Button("Reset Exposure & WB") { model.resetExposureWB() }
             }
         } header: {
-            Text("Exposure & White Balance")
+            InspectorHeader("Exposure & White Balance")
         } footer: {
             Text(model.recipe.isPositive
                  ? "Linear-light gain, applied before the base curve. Highlights / Shadows shift bright / dark tones by up to ±1.5 EV. Temperature and Tint here are fine trims on top of the RAW white balance above."
@@ -178,7 +178,7 @@ struct LevelsSection: View {
                 Button("Reset Levels") { model.recipe.tone.levels = Levels() }
             }
         } header: {
-            Text("Levels")
+            InspectorHeader("Levels")
         } footer: {
             Text("After the paper curve, on γ 2.2 values; per-channel levels first, then RGB.")
                 .font(.caption)
@@ -367,7 +367,7 @@ struct PaperSection: View {
             }
             .disabled(!paper.enabled)
         } header: {
-            Text(model.recipe.isPositive ? "Base Curve" : "Paper")
+            InspectorHeader(model.recipe.isPositive ? "Base Curve" : "Paper")
         } footer: {
             if model.recipe.isPositive {
                 Text("The default look of a digital frame: a filmic curve on the linear RAW decode (contrast pivots on mid-grey, soft highlight roll-off and toe). Same controls as Paper.")
@@ -451,7 +451,7 @@ struct PresenceSection: View {
                     .disabled(model.recipe.presence.isIdentity)
             }
         } header: {
-            Text("Presence")
+            InspectorHeader("Presence")
         } footer: {
             Text("Colour intensity in OkLab: brightness stays put. Vibrance favours muted colours and protects skin tones; Saturation −100 gives black & white.")
                 .font(.caption)
@@ -488,7 +488,7 @@ struct SharpenSection: View {
                     .disabled(model.recipe.sharpen == Sharpen())
             }
         } header: {
-            Text("Sharpen")
+            InspectorHeader("Sharpen")
         } footer: {
             Text("Luminance-only unsharp mask, applied last. Radius is in full-resolution pixels (≈ 0.6–1 for D810, 0.8–1.2 for D750). Threshold leaves grain and smooth areas alone; raise it if grain gets gritty.")
                 .font(.caption)
@@ -568,7 +568,7 @@ struct ColorMixSection: View {
                     .disabled(model.recipe.color.isIdentity)
             }
         } header: {
-            Text("Colour Mixer")
+            InspectorHeader("Colour Mixer")
         } footer: {
             Text("Per-colour hue, saturation and luminance. Neutral greys are protected. For a greener sky: pick Blue, move Hue left (towards aqua).")
                 .font(.caption)
@@ -619,7 +619,7 @@ struct SpotSection: View {
                     .disabled(model.recipe.spots.isEmpty)
             }
         } header: {
-            Text("Spot Removal")
+            InspectorHeader("Spot Removal")
         } footer: {
             Text("Each spot copies a nearby patch (picked automatically by matching texture and brightness) with a soft edge. Spots stay attached to the film when you rotate or re-crop. Size shown as radius in full-resolution pixels.")
                 .font(.caption)
@@ -704,7 +704,7 @@ struct InversionSection: View {
                 Text("Not sampled").foregroundStyle(.secondary)
             }
         } header: {
-            Text("Inversion")
+            InspectorHeader("Inversion")
         } footer: {
             Text("Points — Frame: this frame's 0.3 % / 99.7 % densities (kept within ±0.6 D of the roll's once the roll is analysed). Roll: the whole roll's. Roll colour: colour balance from the roll, fitted to the frame's range so no channel clips — neighbouring frames match. Editing a density slider switches to manual.")
                 .font(.caption)
@@ -823,7 +823,7 @@ struct RollSection: View {
                 LabeledContent("Roll white D", value: rgb(a.dWhite)).monospacedDigit()
             }
         } header: {
-            Text("Roll")
+            InspectorHeader("Roll")
         } footer: {
             Text("Pools the densities of all cropped frames into one black/white point set. Uncropped frames are skipped: rebate and holder would distort it.")
                 .font(.caption)
