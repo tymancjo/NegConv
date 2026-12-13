@@ -62,6 +62,7 @@ NegConv can also edit ordinary digital RAW photos, not only film scans. Open the
 - No film base and no inversion: the Inversion and Roll sections disappear.
 - **RAW White Balance** (top of the inspector): the camera's as-shot white balance, adjustable in Kelvin / tint, with presets and **As Shot**.
 - **Base Curve** (the Paper section) is on by default: a filmic curve so the linear RAW doesn't look flat. Tweak contrast / roll-off or Reset.
+  Switch **Standard / AgX** at its top for AgX tone mapping (as in Blender): bright saturated colours fade smoothly to white instead of shifting hue or clipping. Looks: Base, Punchy, Golden.
 - **Highlights / Shadows** in Exposure & White Balance (these work for negatives too). Since 1.1 they work locally, on an edge-aware brightness map, so a bright sky gets darker while its texture keeps its contrast, without halos.
 - **Noise Reduction** (above Sharpen): Apple's RAW luminance and colour noise reduction, applied in the decoder. Positive frames only.
 - Everything else is the same: crop, layers, levels, curves, colour mixer, presence, sharpening, spots, copy/paste, export. Exports keep the photo's own EXIF (camera, lens, exposure, date, GPS).

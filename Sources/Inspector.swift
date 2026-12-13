@@ -328,9 +328,64 @@ struct PaperSection: View {
             Toggle(model.recipe.isPositive ? "Base curve" : "Print on paper", isOn: $model.recipe.paper.enabled)
 
             Group {
+                if model.recipe.isPositive {
+                    Picker("Base", selection: curveBinding) {
+                        ForEach(BaseCurve.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
                 PaperCurveView(paper: paper)
                     .frame(height: 96)
 
+                if paper.curve == .agx {
+                    Picker("Look", selection: $model.recipe.paper.look) {
+                        ForEach(AgXLook.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                } else {
+                    filmicControls
+                }
+
+                HStack {
+                    Text(paper.curve == .agx
+                         ? String(format: "Input white → %.0f %%   ·   +6.5 EV → white",
+                                  Double(paper.map(1) * 100))
+                         : String(format: "Input white → %.0f %%   ·   black %.1f %%",
+                                  Double(paper.map(1) * 100), Double(expf(paper.lnBlack) * 100)))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reset") {
+                        model.recipe.paper = resetPaper
+                    }
+                    .disabled(paper == resetPaper)
+                }
+            }
+            .disabled(!paper.enabled)
+        } header: {
+            InspectorHeader(model.recipe.isPositive ? "Base Curve" : "Paper")
+        } footer: {
+            if model.recipe.isPositive && paper.curve == .agx {
+                Text("AgX (as in Blender): colours are pulled slightly toward each other before a log curve, so very bright, saturated areas fade smoothly to white instead of shifting hue or clipping per channel. Softer, film-like highlights; Punchy adds contrast and saturation, Golden a warm print look. Set brightness with Exposure.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if model.recipe.isPositive {
+                Text("The default look of a digital frame: a filmic curve on the linear RAW decode (contrast pivots on mid-grey, soft highlight roll-off and toe). Same controls as Paper.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+            Text("A print curve after exposure & white balance, before levels: contrast pivots on mid-grey, highlights roll into paper white instead of clipping, shadows into the paper's black (glossy deep, matte lifted). Set brightness with Exposure.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .disabled(!model.recipe.isRenderable)
+    }
+
+    /// Grade presets, surface menu and sliders of the filmic / paper curve.
+    @ViewBuilder private var filmicControls: some View {
+        @Bindable var model = model
                 HStack(spacing: 6) {
                     Text("Grade").foregroundStyle(.secondary)
                     presetButton("Soft", Paper.soft.grade)
@@ -355,39 +410,24 @@ struct PaperSection: View {
                             range: 0.05...0.8, format: "%.2f", defaultValue: Paper().shoulder)
                 ValueSlider(title: "Shadow roll-off", value: $model.recipe.paper.toe,
                             range: 0.1...1.5, format: "%.2f", defaultValue: Paper().toe)
-
-                HStack {
-                    Text(String(format: "Input white → %.0f %%   ·   black %.1f %%",
-                                Double(paper.map(1) * 100), Double(expf(paper.lnBlack) * 100)))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Reset") {
-                        model.recipe.paper = resetPaper
-                    }
-                    .disabled(paper == resetPaper)
-                }
-            }
-            .disabled(!paper.enabled)
-        } header: {
-            InspectorHeader(model.recipe.isPositive ? "Base Curve" : "Paper")
-        } footer: {
-            if model.recipe.isPositive {
-                Text("The default look of a digital frame: a filmic curve on the linear RAW decode (contrast pivots on mid-grey, soft highlight roll-off and toe). Same controls as Paper.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-            Text("A print curve after exposure & white balance, before levels: contrast pivots on mid-grey, highlights roll into paper white instead of clipping, shadows into the paper's black (glossy deep, matte lifted). Set brightness with Exposure.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-        }
-        .disabled(!model.recipe.isRenderable)
     }
 
-    /// Reset target: the digital base curve for positives, the default print otherwise.
+    /// Switching the base curve starts from that curve's default look (input offset included).
+    private var curveBinding: Binding<BaseCurve> {
+        Binding(get: { model.recipe.paper.curve },
+                set: { c in
+                    guard c != model.recipe.paper.curve else { return }
+                    model.recipe.paper = c == .agx ? .agx : .digital
+                })
+    }
+
+    /// Reset target: the digital base curve (or AgX, keeping its look) for positives, the
+    /// default print otherwise.
     private var resetPaper: Paper {
-        model.recipe.isPositive ? .digital : Paper(enabled: model.recipe.paper.enabled)
+        let p = model.recipe.paper
+        guard model.recipe.isPositive else { return Paper(enabled: p.enabled) }
+        if p.curve == .agx { var a = Paper.agx; a.look = p.look; a.enabled = p.enabled; return a }
+        return .digital
     }
 
     private func presetButton(_ title: String, _ grade: Float) -> some View {

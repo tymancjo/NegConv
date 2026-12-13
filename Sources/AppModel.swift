@@ -1348,7 +1348,7 @@ final class AppModel {
         case .positive:
             if !r.paper.enabled { r.paper = .digital }
         case .negative:
-            if r.paper == .digital { r.paper = Paper() }
+            if r.paper == .digital || r.paper.curve == .agx { r.paper = Paper() }   // AgX is positive-only
             r.rawWhiteBalance = nil
             r.denoise = Denoise()
         }

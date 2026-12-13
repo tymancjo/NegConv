@@ -330,6 +330,10 @@ struct Paper: Codable, Equatable {
     /// Exposure shift into the curve, in EV (0 for prints). The digital base curve uses it so
     /// a camera's linear decode (mid-grey well below 18 %) lands where Apple's rendering puts it.
     var offsetEV: Float = 0
+    /// Which tone curve: the parametric filmic curve above, or AgX (positive frames).
+    var curve: BaseCurve = .filmic
+    /// AgX look (ASC CDL after the AgX sigmoid). Ignored by the filmic curve.
+    var look: AgXLook = .none
 
     static let soft = Paper(enabled: true, grade: 1.0)
     static let normal = Paper(enabled: true, grade: 1.2)
@@ -340,11 +344,23 @@ struct Paper: Codable, Equatable {
     static let digital = Paper(enabled: true, grade: 1.15, blackDensity: 2.2,
                                shoulder: 0.3, toe: 0.45, offsetEV: 0.6)
 
+    /// AgX base look for positive frames: same input offset as `digital`, so mid-grey lands at
+    /// the same brightness (≈ 29 %) and only the highlight / colour behaviour changes.
+    static let agx = Paper(enabled: true, offsetEV: 0.6, curve: .agx)
+
     /// ln of paper-black reflectance relative to paper white.
     var lnBlack: Float { -blackDensity * logf(10) }
 
-    /// Same maths as the kernel, for the curve thumbnail and checks. Linear in, linear out.
+    /// Same maths as the kernel, for the curve thumbnail and checks. Linear in, linear out
+    /// (for AgX: the neutral axis, where the inset matrices cancel and saturation does nothing).
     func map(_ linear: Float) -> Float {
+        if curve == .agx {
+            let x = AgX.encode(max(linear, 1e-10) * exp2f(offsetEV))
+            let y = AgX.sigmoid(x)
+            let c = look.cdl
+            let s = (c.slope.x + c.slope.y + c.slope.z) / 3            // grey-ish for the thumbnail
+            return powf(max(y * s + c.offset, 0), c.power * 2.2)
+        }
         func softplus(_ z: Float) -> Float { max(z, 0) + log1pf(expf(-abs(z))) }
         let x = logf(max(linear, 1e-6) / 0.18) + offsetEV * logf(2)
         let y = grade * x + logf(0.18)
@@ -577,7 +593,9 @@ extension Paper {
                   blackDensity: c.value(.blackDensity, d.blackDensity),
                   shoulder: c.value(.shoulder, d.shoulder),
                   toe: c.value(.toe, d.toe),
-                  offsetEV: c.value(.offsetEV, d.offsetEV))
+                  offsetEV: c.value(.offsetEV, d.offsetEV),
+                  curve: c.value(.curve, d.curve),
+                  look: c.value(.look, d.look))
     }
 }
 
@@ -604,5 +622,65 @@ extension EditRecipe {
         r.sharpen = Sharpen()
         r.layers = []
         return r
+    }
+}
+
+// MARK: - AgX
+
+/// Base tone curve choice. Raw values are stored in recipes and presets.
+enum BaseCurve: String, Codable, CaseIterable, Identifiable {
+    case filmic, agx
+    var id: String { rawValue }
+    var title: String { self == .filmic ? "Standard" : "AgX" }
+
+    init(from decoder: Decoder) throws {   // unknown values (newer files) fall back to the default
+        self = BaseCurve(rawValue: (try? decoder.singleValueContainer().decode(String.self)) ?? "") ?? .filmic
+    }
+}
+
+/// The looks Blender ships with AgX: ASC CDL (slope, offset, power) plus saturation, applied to
+/// the display-encoded output of the AgX sigmoid.
+enum AgXLook: String, Codable, CaseIterable, Identifiable {
+    case none, punchy, golden
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: "Base"
+        case .punchy: "Punchy"
+        case .golden: "Golden"
+        }
+    }
+
+    struct CDL { var slope: SIMD3<Float>; var offset: Float; var power: Float; var saturation: Float }
+
+    var cdl: CDL {
+        switch self {
+        case .none:   CDL(slope: [1, 1, 1], offset: 0, power: 1, saturation: 1)
+        case .punchy: CDL(slope: [1, 1, 1], offset: 0, power: 1.35, saturation: 1.4)
+        case .golden: CDL(slope: [1, 0.9, 0.5], offset: 0, power: 0.8, saturation: 1.3)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        self = AgXLook(rawValue: (try? decoder.singleValueContainer().decode(String.self)) ?? "") ?? .none
+    }
+}
+
+/// AgX constants (Troy Sobotka's AgX as used by Blender; the widely used "minimal" fit with a
+/// 6th-order polynomial sigmoid). Input is linear Rec.709 / sRGB primaries, our working space.
+/// Must match `agxTone` in NegKernels.metal.
+enum AgX {
+    /// log2 range: mid-grey 0.18 −10 EV … +6.5 EV.
+    static let minEV: Float = -12.47393
+    static let maxEV: Float = 4.026069
+
+    static func encode(_ v: Float) -> Float {
+        (min(max(log2f(max(v, 1e-10)), minEV), maxEV) - minEV) / (maxEV - minEV)
+    }
+
+    static func sigmoid(_ x: Float) -> Float {
+        let x2 = x * x, x4 = x2 * x2
+        return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4
+            - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232
     }
 }

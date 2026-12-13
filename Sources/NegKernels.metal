@@ -67,6 +67,41 @@ static inline float toneEV(float3 lin) {
     return log2(max(Y, 0.18 * 2.44140625e-4) / 0.18);
 }
 
+/// AgX (Troy Sobotka; constants of the widely used Blender-matching "minimal" version).
+///   1. inset: pull the Rec.709 primaries toward each other (with a slight rotation), so bright
+///      saturated colours reach the shoulder in all three channels together → smooth path to white
+///      instead of hue skews (blue → cyan, orange → yellow) and hard per-channel clipping;
+///   2. log2 encode over mid-grey −10 … +6.5 EV, normalised to 0…1;
+///   3. per-channel sigmoid (polynomial fit), output is display-encoded (≈ γ 2.2);
+///   4. look: ASC CDL slope/offset/power + saturation (Rec.709 luma), as Blender's looks;
+///   5. outset (inverse-ish matrix) restores saturation, then back to linear with γ 2.2.
+/// Matrices are written column by column (Metal float3x3 takes columns), like the GLSL source.
+/// Rows sum to 1, so neutrals stay neutral. Output lies in 0…1 (plus tiny outset overshoot).
+static inline float3 agxTone(float3 lin, float4 slopeOffset, float2 powSat) {
+    const float3x3 inset = float3x3(
+        float3(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
+        float3(0.0784335999999992, 0.878468636469772, 0.0784336),
+        float3(0.0792237451477643, 0.0791661274605434, 0.879142973793104));
+    const float3x3 outset = float3x3(
+        float3(1.19687900512017, -0.0528968517574562, -0.0529716355144438),
+        float3(-0.0980208811401368, 1.15190312990417, -0.0980434501171241),
+        float3(-0.0990297440797205, -0.0989611768448433, 1.15107367264116));
+    const float minEV = -12.47393, maxEV = 4.026069;
+
+    float3 x = inset * lin;
+    x = clamp(log2(max(x, float3(1.0e-10))), minEV, maxEV);
+    x = (x - minEV) / (maxEV - minEV);
+    float3 x2 = x * x, x4 = x2 * x2;
+    float3 y = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4
+             - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+    // Look (identity for "Base").
+    y = pow(max(y * slopeOffset.xyz + slopeOffset.w, float3(0.0)), float3(powSat.x));
+    float luma = dot(y, float3(0.2126, 0.7152, 0.0722));
+    y = luma + powSat.y * (y - luma);
+    y = outset * y;
+    return spow(y, float3(2.2));
+}
+
 extern "C" {
 namespace coreimage {
 
@@ -115,11 +150,12 @@ float4 negInvert(sample_t s, float3 base, float3 dWhite, float3 slope, float lbp
 ///      mid-grey (0.18 stays 0.18), soft shoulder into paper white (1.0), soft toe into paper black.
 ///   3. levels (as above).
 /// No clamping anywhere: values outside 0…1 survive to the output stage (paper maps into 0…1).
-/// paper: x = on (0/1), y = grade, z = ln(paper black), w = input offset (ln units); soft: x = shoulder, y = toe.
+/// paper: x = off / filmic / AgX (0/1/2), y = grade, z = ln(paper black), w = input offset (ln units); soft: x = shoulder, y = toe.
 float4 negTone(sample_t s, sample_t guide, float3 gain,
                float3 cBlack, float3 cWhite, float3 cGamma,
                float3 master /* x = black, y = white, z = gamma */,
-               float4 paper, float2 soft, float2 hs /* x = highlights, y = shadows */) {
+               float4 paper, float2 soft, float2 hs /* x = highlights, y = shadows */,
+               float4 agxSlopeOffset, float2 agxPowSat) {
     float3 lin = unpremul(s) * gain;
     // Highlights / shadows: one exposure change per pixel (same gain on R, G, B, so hue and
     // saturation ratios are kept), weighted by the LOCAL brightness in EV from mid-grey —
@@ -138,7 +174,10 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
         float ws = exp(-zs * zs);
         lin *= exp2(1.5 * (hs.x * wh + hs.y * ws));
     }
-    if (paper.x > 0.5) {
+    if (paper.x > 1.5) {
+        // AgX base curve (positive frames); paper.w = same input offset as the filmic curve.
+        lin = agxTone(lin * exp(paper.w), agxSlopeOffset, agxPowSat);
+    } else if (paper.x > 0.5) {
         float3 x = log(max(lin, float3(1.0e-6)) / 0.18) + paper.w;   // w = base-curve offset (ln)
         float3 y = paper.y * x + log(0.18);
         float3 y1 = -soft.x * softplus(-y / soft.x);                      // shoulder → paper white

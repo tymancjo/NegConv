@@ -142,6 +142,7 @@ enum Pipeline {
             CIVector(x: CGFloat(a), y: CGFloat(b), z: CGFloat(c))
         }
         let g = t.gain
+        let cdl = p.look.cdl
         let guide = (t.highlights != 0 || t.shadows != 0) ? toneGuide(image, gain: g) : identityGuide(image.extent)
         return Kernels.tone.apply(extent: image.extent, arguments: [
             image,
@@ -151,10 +152,13 @@ enum Pipeline {
             v3(l.red.white, l.green.white, l.blue.white),
             v3(max(l.red.gamma, 0.01), max(l.green.gamma, 0.01), max(l.blue.gamma, 0.01)),
             v3(l.master.black, l.master.white, max(l.master.gamma, 0.01)),
-            CIVector(x: p.enabled ? 1 : 0, y: CGFloat(max(p.grade, 0.05)), z: CGFloat(p.lnBlack),
-                     w: CGFloat(p.offsetEV * logf(2))),
+            CIVector(x: p.enabled ? (p.curve == .agx ? 2 : 1) : 0, y: CGFloat(max(p.grade, 0.05)),
+                     z: CGFloat(p.lnBlack), w: CGFloat(p.offsetEV * logf(2))),
             CIVector(x: CGFloat(max(p.shoulder, 0.01)), y: CGFloat(max(p.toe, 0.01))),
-            CIVector(x: CGFloat(t.highlights), y: CGFloat(t.shadows))
+            CIVector(x: CGFloat(t.highlights), y: CGFloat(t.shadows)),
+            CIVector(x: CGFloat(cdl.slope.x), y: CGFloat(cdl.slope.y), z: CGFloat(cdl.slope.z),
+                     w: CGFloat(cdl.offset)),
+            CIVector(x: CGFloat(cdl.power), y: CGFloat(cdl.saturation))
         ]) ?? image
     }
 
