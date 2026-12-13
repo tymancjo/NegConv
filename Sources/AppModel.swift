@@ -822,7 +822,10 @@ final class AppModel {
         if o.levels { r.tone.levels = s.tone.levels }
         if o.colorMix { r.color = s.color }
         if o.presence { r.presence = s.presence }
-        if o.sharpen { r.sharpen = s.sharpen }
+        if o.sharpen {
+            r.sharpen = s.sharpen
+            if r.isPositive { r.denoise = s.denoise }
+        }
         if o.paper { r.paper = s.paper }
         else if o.mode, s.source != target.source { r = Self.switched(r, to: r.source) }
         if o.curves { r.curves = s.curves }
@@ -1347,6 +1350,7 @@ final class AppModel {
         case .negative:
             if r.paper == .digital { r.paper = Paper() }
             r.rawWhiteBalance = nil
+            r.denoise = Denoise()
         }
         return r
     }

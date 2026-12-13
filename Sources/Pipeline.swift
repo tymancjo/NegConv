@@ -142,8 +142,10 @@ enum Pipeline {
             CIVector(x: CGFloat(a), y: CGFloat(b), z: CGFloat(c))
         }
         let g = t.gain
+        let guide = (t.highlights != 0 || t.shadows != 0) ? toneGuide(image, gain: g) : identityGuide(image.extent)
         return Kernels.tone.apply(extent: image.extent, arguments: [
             image,
+            guide,
             v3(g.x, g.y, g.z),
             v3(l.red.black, l.green.black, l.blue.black),
             v3(l.red.white, l.green.white, l.blue.white),
@@ -154,6 +156,37 @@ enum Pipeline {
             CIVector(x: CGFloat(max(p.shoulder, 0.01)), y: CGFloat(max(p.toe, 0.01))),
             CIVector(x: CGFloat(t.highlights), y: CGFloat(t.shadows))
         ]) ?? image
+    }
+
+    /// Size of the local Highlights / Shadows brightness map: Gaussian σ as a fraction of the
+    /// image's long edge (relative, so preview, loupe, thumbnails and export agree).
+    static let toneGuideSigma: CGFloat = 0.015
+    /// Guided-filter ε in EV²: brightness variations well below ≈ √ε EV count as texture
+    /// (kept), larger ones as edges (the map follows them, so no halos).
+    static let toneGuideEps: Float = 0.05
+
+    /// Coefficients (r = a̅, g = b̅) of a self-guided filter on log luminance, for `negTone`'s local
+    /// Highlights / Shadows: base = a̅ · ev + b̅ is an edge-aware, smooth brightness map.
+    /// Two Gaussian blurs of opaque images; frame edges are clamped so they don't darken.
+    static func toneGuide(_ image: CIImage, gain: SIMD3<Float>) -> CIImage {
+        let e = image.extent
+        let sigma = Double(max(e.width, e.height) * toneGuideSigma)
+        guard sigma >= 0.5,
+              let ev = Kernels.toneGuide.apply(extent: e, arguments: [
+                image, CIVector(x: CGFloat(gain.x), y: CGFloat(gain.y), z: CGFloat(gain.z))
+              ])
+        else { return identityGuide(e) }
+        func blur(_ i: CIImage) -> CIImage {
+            i.clampedToExtent().applyingGaussianBlur(sigma: sigma).cropped(to: e)
+        }
+        guard let coef = Kernels.toneCoef.apply(extent: e, arguments: [blur(ev), NSNumber(value: toneGuideEps)])
+        else { return identityGuide(e) }
+        return blur(coef)
+    }
+
+    /// a = 1, b = 0: the brightness map is the pixel itself (global behaviour).
+    static func identityGuide(_ extent: CGRect) -> CIImage {
+        CIImage(color: CIColor(red: 1, green: 0, blue: 0, alpha: 1)).cropped(to: extent)
     }
 
     // MARK: Curves
@@ -354,6 +387,8 @@ enum FitLayout {
 enum Kernels {
     static let invert: CIColorKernel = load("negInvert")
     static let tone: CIColorKernel = load("negTone")
+    static let toneGuide: CIColorKernel = load("negToneGuide")
+    static let toneCoef: CIColorKernel = load("negToneCoef")
     static let colorMix: CIColorKernel = load("negColorMix")
     static let presence: CIColorKernel = load("negPresence")
     static let curves: CIKernel = loadGeneral("negCurves")

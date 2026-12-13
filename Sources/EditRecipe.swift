@@ -18,16 +18,22 @@ struct DecodeSettings: Codable, Equatable {
     /// Positive (digital) frames only: ignore temperature/tint and use the camera's as-shot
     /// white balance from the RAW file. Never set on the roll's own settings.
     var asShot = false
+    /// Positive (digital) frames only: CIRAWFilter noise reduction, 0…1. Always 0 for negatives.
+    var luminanceNR: Float = 0
+    var colorNR: Float = 0
 
     /// The decode a given frame is rendered from. Negatives use the roll's fixed settings;
     /// positive (digital) frames use their own white balance — as shot unless the user set a
     /// Kelvin value — and no decode exposure (brightness is the tone stage's job).
     func forFrame(_ r: EditRecipe) -> DecodeSettings {
         guard r.isPositive else { return self }
+        let nr = r.denoise.sanitized
         if let wb = r.rawWhiteBalance {
-            return DecodeSettings(temperature: wb.temperature, tint: wb.tint, exposureEV: 0, asShot: false)
+            return DecodeSettings(temperature: wb.temperature, tint: wb.tint, exposureEV: 0, asShot: false,
+                                  luminanceNR: nr.luminance, colorNR: nr.color)
         }
-        return DecodeSettings(temperature: 0, tint: 0, exposureEV: 0, asShot: true)
+        return DecodeSettings(temperature: 0, tint: 0, exposureEV: 0, asShot: true,
+                              luminanceNR: nr.luminance, colorNR: nr.color)
     }
 }
 
@@ -37,6 +43,18 @@ enum SourceKind: String, Codable, CaseIterable, Identifiable {
     case negative, positive
     var id: Self { self }
     var label: String { self == .negative ? "Negative" : "Positive" }
+}
+
+/// Noise reduction for positive (digital) frames, done by Apple's RAW decoder
+/// (CIRAWFilter luminance / colour NR), 0…1 each. Negatives never use it: their grain is the image.
+struct Denoise: Codable, Equatable {
+    var luminance: Float = 0
+    var color: Float = 0
+
+    var isIdentity: Bool { luminance <= 0 && color <= 0 }
+    var sanitized: Denoise {
+        Denoise(luminance: min(max(luminance, 0), 1), color: min(max(color, 0), 1))
+    }
 }
 
 /// Per-frame RAW white balance for positive (digital) frames, in the decoder's own units.
@@ -411,6 +429,8 @@ struct EditRecipe: Codable, Equatable {
     var source: SourceKind = .negative
     /// Positive frames: RAW white balance in Kelvin / tint; nil = as shot.
     var rawWhiteBalance: RawWhiteBalance? = nil
+    /// Positive frames: RAW-decoder noise reduction (ignored for negatives).
+    var denoise = Denoise()
 
     var isPositive: Bool { source == .positive }
     /// Can be rendered as a finished picture: a positive always, a negative once it has a base.
@@ -434,7 +454,9 @@ extension DecodeSettings {
         self.init(temperature: c.value(.temperature, d.temperature),
                   tint: c.value(.tint, d.tint),
                   exposureEV: c.value(.exposureEV, d.exposureEV),
-                  asShot: c.value(.asShot, d.asShot))
+                  asShot: c.value(.asShot, d.asShot),
+                  luminanceNR: c.value(.luminanceNR, d.luminanceNR),
+                  colorNR: c.value(.colorNR, d.colorNR))
     }
 }
 
@@ -511,7 +533,8 @@ extension EditRecipe {
                   layers: c.value(.layers, d.layers),
                   meta: c.value(.meta, d.meta),
                   source: c.value(.source, d.source),
-                  rawWhiteBalance: c.value(.rawWhiteBalance, d.rawWhiteBalance))
+                  rawWhiteBalance: c.value(.rawWhiteBalance, d.rawWhiteBalance),
+                  denoise: c.value(.denoise, d.denoise))
     }
 }
 

@@ -60,8 +60,32 @@ static inline float3 oklabToLinearSRGB(float3 lab) {
                   -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
 }
 
+/// Luminance in EV from mid-grey (0.18), floored at −12 EV. Used by the local
+/// Highlights / Shadows (negToneGuide and negTone must agree on it).
+static inline float toneEV(float3 lin) {
+    float Y = dot(max(lin, float3(0.0)), float3(0.2126, 0.7152, 0.0722));
+    return log2(max(Y, 0.18 * 2.44140625e-4) / 0.18);
+}
+
 extern "C" {
 namespace coreimage {
+
+/// Guided-filter input for the local Highlights / Shadows: r = ev, g = ev² (opaque).
+float4 negToneGuide(sample_t s, float3 gain) {
+    float ev = toneEV(unpremul(s) * gain);
+    return float4(ev, ev * ev, 0.0, 1.0);
+}
+
+/// Guided-filter coefficients from the blurred (ev, ev²): a = var / (var + ε), b = (1 − a)·mean.
+/// Flat areas (var ≪ ε) → a ≈ 0, the map is the local mean (texture ignored); strong edges
+/// (var ≫ ε) → a ≈ 1, the map follows the pixel (no halo across the edge).
+float4 negToneCoef(sample_t m, float eps) {
+    float mean = m.r;
+    float var = max(m.g - mean * mean, 0.0);
+    float a = var / (var + eps);
+    return float4(a, (1.0 - a) * mean, 0.0, 1.0);
+}
+
 
 /// Density inversion of a linear, camera-scanned colour negative.
 ///
@@ -92,20 +116,23 @@ float4 negInvert(sample_t s, float3 base, float3 dWhite, float3 slope, float lbp
 ///   3. levels (as above).
 /// No clamping anywhere: values outside 0…1 survive to the output stage (paper maps into 0…1).
 /// paper: x = on (0/1), y = grade, z = ln(paper black), w = input offset (ln units); soft: x = shoulder, y = toe.
-float4 negTone(sample_t s, float3 gain,
+float4 negTone(sample_t s, sample_t guide, float3 gain,
                float3 cBlack, float3 cWhite, float3 cGamma,
                float3 master /* x = black, y = white, z = gamma */,
                float4 paper, float2 soft, float2 hs /* x = highlights, y = shadows */) {
     float3 lin = unpremul(s) * gain;
     // Highlights / shadows: one exposure change per pixel (same gain on R, G, B, so hue and
-    // saturation ratios are kept), weighted by the pixel's luminance in EV from mid-grey.
+    // saturation ratios are kept), weighted by the LOCAL brightness in EV from mid-grey —
+    // the edge-aware brightness map `base` from the guided filter (see negToneGuide):
+    //   base = a̅ · ev + b̅      (guide.r = a̅, guide.g = b̅; a̅ = 1, b̅ = 0 → the pixel itself)
+    // Inside a bright region the gain is almost constant, so its texture keeps its contrast.
     //   highlights: smoothstep from 0 to +2.5 EV, so it reaches everything up to clipping
     //   shadows:    Gaussian around −2.5 EV (σ ≈ 1.8 EV): opens shadows, leaves black and mids
-    // Max ±1.5 EV. Both weights are flat enough that the tone curve stays monotonic
-    // (no tonal reversals) over the whole slider range.
+    // Max ±1.5 EV.
     if (hs.x != 0.0 || hs.y != 0.0) {
-        float Y = dot(max(lin, float3(0.0)), float3(0.2126, 0.7152, 0.0722));
-        float ev = log2(max(Y, 1.0e-6) / 0.18);
+        float ev = toneEV(lin);
+        float4 g = guide;          // not premultiplied: guide images are opaque
+        ev = g.r * ev + g.g;
         float wh = smoothstep(0.0, 2.5, ev);
         float zs = (ev + 2.5) / 1.8;
         float ws = exp(-zs * zs);

@@ -33,7 +33,7 @@ Already configured in the project: Swift 5 mode, default actor isolation `noniso
 ```bash
 ./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon + Intel)
 ```
-Current version: **1.0** (build 15). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
+Current version: **1.1** (build 16). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
 
 ## Workflow (per roll)
 The inspector runs top → bottom in this order.
@@ -62,7 +62,8 @@ NegConv can also edit ordinary digital RAW photos, not only film scans. Open the
 - No film base and no inversion: the Inversion and Roll sections disappear.
 - **RAW White Balance** (top of the inspector): the camera's as-shot white balance, adjustable in Kelvin / tint, with presets and **As Shot**.
 - **Base Curve** (the Paper section) is on by default: a filmic curve so the linear RAW doesn't look flat. Tweak contrast / roll-off or Reset.
-- **Highlights / Shadows** in Exposure & White Balance (these work for negatives too).
+- **Highlights / Shadows** in Exposure & White Balance (these work for negatives too). Since 1.1 they work locally, on an edge-aware brightness map, so a bright sky gets darker while its texture keeps its contrast, without halos.
+- **Noise Reduction** (above Sharpen): Apple's RAW luminance and colour noise reduction, applied in the decoder. Positive frames only.
 - Everything else is the same: crop, layers, levels, curves, colour mixer, presence, sharpening, spots, copy/paste, export. Exports keep the photo's own EXIF (camera, lens, exposure, date, GPS).
 
 Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *scanning* camera's EXIF. **File → Retag Exported Photos…** rewrites the metadata of a folder of JPEG / TIFF exports so they describe the analog shot instead:

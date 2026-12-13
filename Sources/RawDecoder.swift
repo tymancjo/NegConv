@@ -158,8 +158,9 @@ actor RawDecoder {
         f.contrastAmount = 0
         f.detailAmount = 0
         f.sharpnessAmount = 0
-        f.luminanceNoiseReductionAmount = 0
-        f.colorNoiseReductionAmount = 0
+        // Noise reduction only when a positive frame asks for it (DecodeSettings.forFrame).
+        f.luminanceNoiseReductionAmount = min(max(s.luminanceNR, 0), 1)
+        f.colorNoiseReductionAmount = min(max(s.colorNR, 0), 1)
         f.moireReductionAmount = 0
         f.isGamutMappingEnabled = false   // don't let Apple compress saturated colours
         f.isLensCorrectionEnabled = false

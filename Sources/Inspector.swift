@@ -69,6 +69,9 @@ struct InspectorView: View {
                 CurvesSection().inspectorTint(InspectorTint.tone)
                 ColorMixSection().inspectorTint(InspectorTint.color)
                 PresenceSection().inspectorTint(InspectorTint.color)
+                if model.recipe.isPositive {
+                    NoiseReductionSection().inspectorTint(InspectorTint.detail)
+                }
                 SharpenSection().inspectorTint(InspectorTint.detail)
                 SpotSection().inspectorTint(InspectorTint.detail)
                 ShootingDataSection()
@@ -134,8 +137,8 @@ struct ExposureSection: View {
             InspectorHeader("Exposure & White Balance")
         } footer: {
             Text(model.recipe.isPositive
-                 ? "Linear-light gain, applied before the base curve. Highlights / Shadows shift bright / dark tones by up to ±1.5 EV. Temperature and Tint here are fine trims on top of the RAW white balance above."
-                 : "Linear-light gain, applied before the paper curve. Highlights / Shadows shift bright / dark tones by up to ±1.5 EV.")
+                 ? "Linear-light gain, applied before the base curve. Highlights / Shadows shift bright / dark areas by up to ±1.5 EV, judged on local brightness, so texture inside a sky or shadow keeps its contrast. Temperature and Tint here are fine trims on top of the RAW white balance above."
+                 : "Linear-light gain, applied before the paper curve. Highlights / Shadows shift bright / dark areas by up to ±1.5 EV, judged on local brightness, so texture inside a sky or shadow keeps its contrast.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -458,6 +461,39 @@ struct PresenceSection: View {
                 .foregroundStyle(.secondary)
         }
         .disabled(!model.recipe.isRenderable)
+    }
+}
+
+// MARK: - Noise reduction (positive frames)
+
+struct NoiseReductionSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+
+        Section {
+            ValueSlider(title: "Luminance", value: $model.recipe.denoise.luminance,
+                        range: 0...1, format: "%.0f", scale: 100, defaultValue: 0)
+            ValueSlider(title: "Colour", value: $model.recipe.denoise.color,
+                        range: 0...1, format: "%.0f", scale: 100, defaultValue: 0)
+            HStack {
+                if !model.recipe.denoise.isIdentity && !model.actualSize {
+                    Label("Judge at 1:1 (Z or loupe)", systemImage: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Reset") { model.recipe.denoise = Denoise() }
+                    .disabled(model.recipe.denoise.isIdentity)
+            }
+        } header: {
+            InspectorHeader("Noise Reduction")
+        } footer: {
+            Text("Apple's RAW noise reduction, applied while decoding (each change re-decodes). Colour cleans blotches in dark areas with little loss of detail; Luminance smooths fine noise but softens texture. Digital frames only.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
