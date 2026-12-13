@@ -211,6 +211,42 @@ enum ExportMetadata {
         return out
     }
 
+    /// Metadata for the export of a positive (digital) frame: the photo's OWN camera data —
+    /// EXIF (exposure, lens, dates), TIFF make/model/artist/copyright, GPS, IPTC — plus our
+    /// Software tag and the roll's photographer/copyright when set. Orientation and pixel
+    /// dimensions are dropped: the decode is already upright and may be cropped/resized.
+    static func cameraProperties(of url: URL, roll: RollMetadata, software: String) -> [CFString: Any] {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+        else { return [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFSoftware: software]] }
+        var out: [CFString: Any] = [:]
+        if var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+            for k in [kCGImagePropertyExifPixelXDimension, kCGImagePropertyExifPixelYDimension,
+                      kCGImagePropertyExifMakerNote, kCGImagePropertyExifSubjectArea] { exif[k] = nil }
+            out[kCGImagePropertyExifDictionary] = exif
+        }
+        if let aux = props[kCGImagePropertyExifAuxDictionary] { out[kCGImagePropertyExifAuxDictionary] = aux }
+        if let gps = props[kCGImagePropertyGPSDictionary] { out[kCGImagePropertyGPSDictionary] = gps }
+        var iptc = props[kCGImagePropertyIPTCDictionary] as? [CFString: Any] ?? [:]
+        var tiff: [CFString: Any] = [kCGImagePropertyTIFFSoftware: software]
+        let srcTIFF = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        for k in [kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, kCGImagePropertyTIFFArtist,
+                  kCGImagePropertyTIFFCopyright, kCGImagePropertyTIFFDateTime] {
+            if let v = srcTIFF[k] { tiff[k] = v }
+        }
+        if !roll.photographer.isEmpty {
+            tiff[kCGImagePropertyTIFFArtist] = roll.photographer
+            iptc[kCGImagePropertyIPTCByline] = [roll.photographer]
+        }
+        if !roll.copyright.isEmpty {
+            tiff[kCGImagePropertyTIFFCopyright] = roll.copyright
+            iptc[kCGImagePropertyIPTCCopyrightNotice] = roll.copyright
+        }
+        out[kCGImagePropertyTIFFDictionary] = tiff
+        if !iptc.isEmpty { out[kCGImagePropertyIPTCDictionary] = iptc }
+        return out
+    }
+
     /// Capture time of the scan NEF (its own EXIF), else the file's modification date.
     static func scanDate(of url: URL) -> Date? {
         if let src = CGImageSourceCreateWithURL(url as CFURL, nil),

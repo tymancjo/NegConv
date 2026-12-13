@@ -1,6 +1,6 @@
 # NegConv — macOS film negative converter (spec)
 
-_Last updated: 2026-12-06 · version 0.98 (build 13) · status: MVP 1 complete + Phase 2 (except B&W) · colour work: C1–C5 all done (see `NegConv_color_plan.md`) · 2026-11-17: colour mixer moved before Presence; inspector in workflow order; roll base + roll analysis; curves; v0.6: sharpening · v0.8: Canon/Fuji RAW · v0.9: grid view + thumbnails, Retag Exported Photos · v0.95: Capture One-style tool keys · v0.96: noise-robust auto points, Neutralise Base, crop ratio lock, auto levels · v0.97: local adjustment layers (gradient / radial masks), copy/paste in the toolbar · v0.98: Import Rolls from card._
+_Last updated: 2026-12-13 · version 0.99 (build 14, test pre-release) · status: MVP 1 complete + Phase 2 (except B&W) · colour work: C1–C5 all done (see `NegConv_color_plan.md`) · 2026-11-17: colour mixer moved before Presence; inspector in workflow order; roll base + roll analysis; curves; v0.6: sharpening · v0.8: Canon/Fuji RAW · v0.9: grid view + thumbnails, Retag Exported Photos · v0.95: Capture One-style tool keys · v0.96: noise-robust auto points, Neutralise Base, crop ratio lock, auto levels · v0.97: local adjustment layers (gradient / radial masks), copy/paste in the toolbar · v0.98: Import Rolls from card · v0.99: Positive mode for digital photos (see `NegConv_positive_plan.md`)._
 
 ## Goal
 Native macOS app to convert camera-scanned film negatives (Nikon D810 / D750, 14-bit lossless NEF) into high-quality positives, with non-destructive editing.
@@ -15,7 +15,9 @@ Native macOS app to convert camera-scanned film negatives (Nikon D810 / D750, 14
 - Fallback decoder (only if needed later): LibRaw
 
 ## Processing pipeline (as built — order matters)
-1. **RAW decode, linear** — boost/tone curve, NR, sharpening, local tone map, gamut mapping, lens correction off; fixed WB (default 5500 K) and exposure, **per roll**.
+Each frame is a **Negative** (film scan, default) or a **Positive** (digital photo, `EditRecipe.source`). Positive frames use the same pipeline with steps 4–5 skipped, their own RAW white balance in step 1 and the digital base curve in step 6.
+
+1. **RAW decode, linear** — boost/tone curve, NR, sharpening, local tone map, gamut mapping, lens correction off; fixed WB (default 5500 K) and exposure, **per roll**. Positive frames: as-shot WB from the file, or a per-frame Kelvin/tint (`EditRecipe.rawWhiteBalance`), decode exposure 0 (`DecodeSettings.forFrame`).
 2. **Spot repair** — feathered clone discs, or brush strokes (chain of feathered discs along a polyline, max-merged, one clone offset), in source coordinates (survive later geometry changes). Fully transparent / premultiplied pixels are handled explicitly in every kernel.
 3. **Geometry** — exact 90° turns + horizontal flip → fine straighten (same canvas; crop kept inside valid area) → crop.
 4. **Film-base removal** — base RGB from the frame's own sample (rect in source coords, re-measured on every decode and at export) or, if it has none, from the **roll base** (sampled once per roll, re-measured on its frame when the decode changes) → divide each channel by base RGB. The sample tool always shows the uncropped, unstraightened frame, so base sampling is independent of the crop.
@@ -25,7 +27,7 @@ Native macOS app to convert camera-scanned film negatives (Nikon D810 / D750, 14
    - **Roll colour** (default for new frames): roll colour balance (per-channel deviation from the mean) fitted to the frame — white raised until no channel's white is below the frame's, black lowered until none is above the frame's. Neighbouring frames match; strongly coloured frames (sunsets) keep their colour without clipping.
    - Without a roll analysis, Roll / Roll colour fall back to Frame. Export resolves roll points itself, so unopened frames are right.
 5b. **Local adjustment layers — gain** (`negLayerMask` → `negLocalGain`) — per layer c · 2^(mask · Δlog2 RGB) from Exposure / Temperature / Tint, in linear light before the paper curve (= burning, dodging, filtration under the enlarger). Masks: linear (full effect at a, smoothstep to zero at b) or radial (ellipse, feather, invert), × opacity; generated per pixel from the destination coordinate. Mask points are stored in source coordinates and mapped to framed pixels with `Geometry.framedPoint` (rigid chain), so they survive later geometry changes. Layer **saturation** is blended in after Presence (step 9) through the same mask. Not applied in the Straighten view or to auto master levels.
-6. **Tone** (`negTone`) — linear gain (exposure × WB temp/tint) → optional **paper** print curve (log-log line of slope *grade* through mid-grey 0.18, soft shoulder into paper white, soft toe into paper black 10^−Dmax; same curve on R, G, B) → levels on γ 2.2 values (per channel, then master).
+6. **Tone** (`negTone`) — linear gain (exposure × WB temp/tint) → **highlights / shadows** (one gain per pixel on R, G, B from luminance in EV: highlights smoothstep 0…+2.5 EV, shadows Gaussian at −2.5 EV σ 1.8; ±1.5 EV, monotonic) → optional **paper** print curve (log-log line of slope *grade* through mid-grey 0.18, soft shoulder into paper white, soft toe into paper black 10^−Dmax; same curve on R, G, B) → levels on γ 2.2 values (per channel, then master).
 7. **Curves** (`negCurves`, general `CIKernel` with a LUT sampler) — master + R/G/B curves on γ 2.2 values, monotone cubic (Fritsch–Carlson, no overshoot/reversals), flat beyond moved end points; baked on the CPU into a 1024-entry LUT holding master(channel(x)), linear interpolation, end-slope extrapolation outside 0…1. Skipped when identity. GPU vs CPU rel. error ≈ 5e-5.
 8. **Colour mixer** (`negColorMix`) — 8 bands, hue ±30° / saturation / luminance on γ-encoded HSV, interpolated between band centres, neutrals protected. Runs **before** Presence so per-colour luminance still works when Saturation −100 makes the image B&W (B&W channel mixing). The band eyedropper samples after curves, before the mixer.
 9. **Presence** (`negPresence`) — global saturation and vibrance on OkLab chroma (lightness untouched); vibrance weighted to low chroma, skin hues (≈55°) protected. Saturation −100 = B&W.
@@ -71,8 +73,15 @@ Working colour space: extended linear sRGB, set explicitly once — never rely o
 - Copy (`ImportCopy.swift`): `.<name>.partial`, 4 MB chunks hashed while read (SHA-256), fsync, read back + compare, source dates kept, `moveItem` (no overwrite); existing roll folder refused; preflight (codes, existing folders, free space). `NegConv Import.json` after every frame (original, capture time, size, sha256) → duplicates recognised by (name, size, capture second). Cancel leaves no partial files. Source read once (consistent bad card reads would not be caught).
 - Done: summary, Open Roll (main window), Show in Finder, Eject Card (ejectable volumes).
 
+## Positive mode — digital photos (v0.99)
+- Mode per frame (sidecar `source`): segmented Negative / Positive at the top of the inspector, Roll menu → whole folder, Image menu, paste option "Negative / Positive mode".
+- Positive: no base, no inversion, Inversion and Roll sections hidden, not part of roll analysis; thumbnails = embedded camera JPEG until edited, then the real pipeline.
+- RAW White Balance section replaces RAW Decode: as shot (read from CIRAWFilter when the file is opened), Kelvin / tint sliders, presets, As Shot. Changes re-decode the frame (debounced).
+- Switching to Positive turns on the paper stage as **Base Curve** with `Paper.digital` (grade 1.15, black D 2.2, shoulder 0.30, toe 0.45, offset +0.6 EV via `Paper.offsetEV`); switching back removes it if untouched. "Before" keeps it.
+- Export: the photo's own EXIF/GPS/IPTC (orientation and pixel size dropped), Software = NegConv; roll photographer / copyright override.
+
 ## Inspector order (workflow order, top → bottom)
-Histogram · RAW Decode (per roll, collapsed, summary in the header) · Geometry · Inversion (base, range, point source, density points) · Roll (analyse, exclude, roll points) · Reference · Exposure & White Balance · Layers · Paper · Levels · Curves · Colour Mixer · Presence · Sharpen · Spot Removal · Shooting Data · Scan Info.
+Mode (Negative / Positive) · Histogram · RAW Decode (positive: RAW White Balance) (per roll, collapsed, summary in the header) · Geometry · Inversion (base, range, point source, density points) · Roll (analyse, exclude, roll points) · Reference · Exposure & White Balance · Layers · Paper · Levels · Curves · Colour Mixer · Presence · Sharpen · Spot Removal · Shooting Data · Scan Info.
 
 Follows the order you work in, which mostly follows the pipeline: geometry before inversion because auto density points are measured in the crop; Exposure/WB → Paper → Levels as in `negTone`; Mixer → Presence → Sharpen as in the pipeline. Exception: Spot Removal is first in the pipeline (source coordinates) but last in the panel — dust is cleaned on the finished positive.
 

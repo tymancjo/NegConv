@@ -33,7 +33,7 @@ Already configured in the project: Swift 5 mode, default actor isolation `noniso
 ```bash
 ./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon + Intel)
 ```
-Current version: **0.98** (build 13). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
+Current version: **0.99** (build 14). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
 
 ## Workflow (per roll)
 The inspector runs top → bottom in this order.
@@ -57,7 +57,14 @@ The inspector runs top → bottom in this order.
 11. **⇧⌘C** copy settings → next frame **⇧⌘V** (choose what to paste, or Paste to All Frames).
 12. **⌘E** export frame / **⇧⌘E** export roll → `NegConv Export/`. Format and size: **⌥⌘E**.
 
-## Retag exported photos
+## Digital photos (Positive mode)
+NegConv can also edit ordinary digital RAW photos, not only film scans. Open the folder, then pick **Positive** at the top of the inspector (or **Roll ▸ Set Whole Roll to Positive** for the whole folder). For a positive frame:
+- No film base and no inversion: the Inversion and Roll sections disappear.
+- **RAW White Balance** (top of the inspector): the camera's as-shot white balance, adjustable in Kelvin / tint, with presets and **As Shot**.
+- **Base Curve** (the Paper section) is on by default: a filmic curve so the linear RAW doesn't look flat. Tweak contrast / roll-off or Reset.
+- **Highlights / Shadows** in Exposure & White Balance (these work for negatives too).
+- Everything else is the same: crop, layers, levels, curves, colour mixer, presence, sharpening, spots, copy/paste, export. Exports keep the photo's own EXIF (camera, lens, exposure, date, GPS).
+
 Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *scanning* camera's EXIF. **File → Retag Exported Photos…** rewrites the metadata of a folder of JPEG / TIFF exports so they describe the analog shot instead:
 - Rolls are taken from file names `<date>_<camera code>_<film>_<roll#>_<frame#>` (e.g. `2026-10-22_FEa_Portra160_1131_07.jpg`; date and camera code optional). Other files go to "Other files", unticked when the folder has roll frames.
 - Each roll is pre-filled: camera code → make/model (remembered once you set it), film code → stock and box ISO (`Portra160` → Kodak Portra 160, ISO 160), roll date from the name, camera code as keyword. Edit the rest (lens, development, location, credits) in the roll panel; per-frame f-stop, shutter, lens, date and caption in the table.

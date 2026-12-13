@@ -73,6 +73,10 @@ struct NegConvApp: App {
                 Button(model.actualSize ? "Zoom to Fit" : "Actual Size (100 %)") { model.toggleActualSize() }
                     .keyboardShortcut("1")
                 Divider()
+                Button(model.recipe.isPositive ? "Switch Frame to Negative" : "Switch Frame to Positive (Digital Photo)") {
+                    model.setSource(model.recipe.isPositive ? .negative : .positive)
+                }
+                .disabled(model.selection == nil)
                 Button("Sample Film Base (W)") { model.toggleTool(.sampleBase) }
                 Button("Remove Spots (Q)") { model.toggleTool(.spot) }
                 Button("Colour Mixer Picker") { model.toggleTool(.colorPick) }

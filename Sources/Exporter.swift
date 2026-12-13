@@ -58,7 +58,9 @@ enum Exporter {
         // points measured here; otherwise the points the user saw in the preview are kept.
         var recipe = job.recipe
         let neverMeasured = recipe.inversion.base == nil
-        if let r = recipe.inversion.baseRect {
+        if recipe.isPositive {
+            // Digital frame: no film base, no density points.
+        } else if let r = recipe.inversion.baseRect {
             let e = linear.extent
             let px = CGRect(x: r.minX * e.width, y: r.minY * e.height,
                             width: r.width * e.width, height: r.height * e.height)
@@ -70,7 +72,7 @@ enum Exporter {
         // frame was never opened); roll modes are always resolved here, so frames that were never
         // opened after an analysis are still right.
         let inv = recipe.inversion
-        if let base = inv.base, inv.autoPoints, neverMeasured || (inv.pointSource != .frame && job.rollAnalysis != nil) {
+        if !recipe.isPositive, let base = inv.base, inv.autoPoints, neverMeasured || (inv.pointSource != .frame && job.rollAnalysis != nil) {
             let framePts = PointResolver.needsFramePoints(inv.pointSource, roll: job.rollAnalysis)
                 ? Analyzer.densityPoints(Pipeline.framed(linear, recipe), base: base) : nil
             if let pts = PointResolver.resolve(inv.pointSource, frame: framePts, roll: job.rollAnalysis) {
@@ -78,7 +80,7 @@ enum Exporter {
                 recipe.inversion.dWhite = pts.white
             }
         }
-        guard recipe.inversion.isReady else { throw ExportError.noFilmBase(name) }
+        guard recipe.isRenderable else { throw ExportError.noFilmBase(name) }
 
         let framed = Pipeline.framed(linear, recipe)
         // Sharpened at full resolution, exactly as seen in the 1:1 loupe, then downsized.
@@ -98,7 +100,9 @@ enum Exporter {
                                     height: (e.height * s).rounded(.down)))
         }
 
-        let meta = ExportMetadata.properties(.init(
+        let meta = job.recipe.isPositive
+            ? ExportMetadata.cameraProperties(of: job.source, roll: job.rollMeta, software: softwareName)
+            : ExportMetadata.properties(.init(
             roll: job.rollMeta, frame: job.recipe.meta, sourceName: name, frameIndex: job.frameIndex,
             scanDate: ExportMetadata.scanDate(of: job.source), software: softwareName))
 

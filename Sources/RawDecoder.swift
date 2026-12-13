@@ -19,6 +19,9 @@ struct DecodedRaw {
     let scale: Float
     let camera: String
     let seconds: Double
+    /// The camera's as-shot white balance, as CIRAWFilter reads it (Kelvin, tint).
+    var asShotTemperature: Float = 5500
+    var asShotTint: Float = 0
 }
 
 enum RawDecodeError: LocalizedError {
@@ -48,6 +51,8 @@ actor RawDecoder {
     private var cachedURL: URL?
     private var cachedFilter: CIRAWFilter?
     private var cachedCamera = "—"
+    /// As-shot WB of the cached filter, captured before our settings overwrite it.
+    private var cachedAsShot: (temperature: Float, tint: Float) = (5500, 0)
 
     func decode(url: URL,
                 settings: DecodeSettings,
@@ -56,14 +61,17 @@ actor RawDecoder {
         let start = Date()
 
         let filter: CIRAWFilter
+        var asShot = cachedAsShot
         switch mode {
         case .neutralLinear:
             filter = try cachedNeutralFilter(for: url)
-            Self.configureNeutral(filter, settings)
+            asShot = cachedAsShot
+            Self.configureNeutral(filter, settings, asShot: asShot)
         case .appleDefault:
             guard let fresh = CIRAWFilter(imageURL: url) else { throw RawDecodeError.unsupported(url) }
             filter = fresh
             if cachedURL != url { cachedCamera = Self.cameraModel(url) }
+            asShot = (fresh.neutralTemperature, fresh.neutralTint)
         }
 
         let native = filter.nativeSize
@@ -93,7 +101,9 @@ actor RawDecoder {
                           nativeSize: native,
                           scale: scale,
                           camera: cachedCamera,
-                          seconds: Date().timeIntervalSince(start))
+                          seconds: Date().timeIntervalSince(start),
+                          asShotTemperature: asShot.temperature,
+                          asShotTint: asShot.tint)
     }
 
     // MARK: - Private
@@ -104,6 +114,7 @@ actor RawDecoder {
         cachedURL = url
         cachedFilter = filter
         cachedCamera = Self.cameraModel(url)
+        cachedAsShot = (filter.neutralTemperature, filter.neutralTint)
         return filter
     }
 
@@ -111,7 +122,7 @@ actor RawDecoder {
     /// rendered in full float precision and never shares state with the preview decoder.
     static func linearImage(url: URL, settings: DecodeSettings) throws -> CIImage {
         guard let f = CIRAWFilter(imageURL: url) else { throw RawDecodeError.unsupported(url) }
-        configureNeutral(f, settings)
+        configureNeutral(f, settings, asShot: (f.neutralTemperature, f.neutralTint))
         f.scaleFactor = 1
         guard let img = f.outputImage else { throw RawDecodeError.renderFailed(url) }
         return img.transformed(by: CGAffineTransform(translationX: -img.extent.minX,
@@ -122,7 +133,7 @@ actor RawDecoder {
     /// settings as the preview; Core Image's scaled RAW path keeps this fast.
     static func smallLinearImage(url: URL, settings: DecodeSettings, maxLongEdge: CGFloat) throws -> CIImage {
         guard let f = CIRAWFilter(imageURL: url) else { throw RawDecodeError.unsupported(url) }
-        configureNeutral(f, settings)
+        configureNeutral(f, settings, asShot: (f.neutralTemperature, f.neutralTint))
         let n = f.nativeSize
         f.scaleFactor = Float(min(1, maxLongEdge / max(n.width, n.height, 1)))
         guard var img = f.outputImage else { throw RawDecodeError.renderFailed(url) }
@@ -136,7 +147,10 @@ actor RawDecoder {
 
     /// A linear decode: the output should be proportional to the light that hit the sensor.
     /// That is the precondition for transmittance = raw / base to mean anything physically.
-    private static func configureNeutral(_ f: CIRAWFilter, _ s: DecodeSettings) {
+    /// Positive (digital) frames get the very same linear decode — the look comes from the
+    /// base curve in the tone stage — only their white balance is the camera's (`asShot`).
+    private static func configureNeutral(_ f: CIRAWFilter, _ s: DecodeSettings,
+                                         asShot: (temperature: Float, tint: Float)) {
         f.boostAmount = 0                 // 0 = linear response, no base tone curve
         f.shadowBias = 0
         f.localToneMapAmount = 0
@@ -151,8 +165,8 @@ actor RawDecoder {
         f.isLensCorrectionEnabled = false
         f.isDraftModeEnabled = false
 
-        f.neutralTemperature = s.temperature
-        f.neutralTint = s.tint
+        f.neutralTemperature = s.asShot ? asShot.temperature : s.temperature
+        f.neutralTint = s.asShot ? asShot.tint : s.tint
         f.exposure = s.exposureEV
     }
 

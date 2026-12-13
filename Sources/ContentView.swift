@@ -135,7 +135,7 @@ struct ContentView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if model.viewMode == .loupe, model.tool == .none, model.orientedImage != nil, !model.recipe.inversion.isReady {
+                if model.viewMode == .loupe, model.tool == .none, model.orientedImage != nil, !model.recipe.isRenderable {
                     Label("Sample the film base (W) to invert", systemImage: "eyedropper")
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .background(.regularMaterial, in: Capsule())
@@ -233,11 +233,12 @@ struct ContentView: View {
                     Label("Layers", systemImage: "square.2.layers.3d")
                 }
                 .help("Local adjustments: gradient and radial masks (M shows the mask)")
-                .disabled(!model.recipe.inversion.isReady)
+                .disabled(!model.recipe.isRenderable)
                 Toggle(isOn: toolBinding(.sampleBase)) {
                     Label("Sample Film Base", systemImage: "eyedropper")
                 }
                 .help("Sample film base (W)")
+                .disabled(model.recipe.isPositive)
                 Toggle(isOn: Binding(get: { model.referenceSideBySide },
                                      set: { on in
                                          if on && model.referenceURL == nil { model.setReference() }

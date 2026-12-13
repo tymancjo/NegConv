@@ -14,6 +14,7 @@ struct InspectorView: View {
                 .padding(.bottom, 2)
 
             Form {
+                SourceModeSection()
                 RawDecodeSection()
 
                 Section("Geometry") {
@@ -56,8 +57,10 @@ struct InspectorView: View {
                     }
                 }
 
-                InversionSection()
-                RollSection()
+                if !model.recipe.isPositive {
+                    InversionSection()
+                    RollSection()
+                }
                 ReferenceSection()
                 ExposureSection()
                 LayersSection()
@@ -72,7 +75,11 @@ struct InspectorView: View {
 
                 Section("Scan Info") {
                     if let p = model.preview {
-                        LabeledContent("Scan camera", value: p.camera)
+                        LabeledContent(model.recipe.isPositive ? "Camera" : "Scan camera", value: p.camera)
+                        if model.recipe.isPositive {
+                            LabeledContent("As-shot WB", value: String(format: "%.0f K · %+.0f",
+                                                                       p.asShotTemperature, p.asShotTint))
+                        }
                         LabeledContent("Sensor",
                                        value: "\(Int(p.nativeSize.width)) × \(Int(p.nativeSize.height))")
                         LabeledContent("Preview",
@@ -99,6 +106,10 @@ struct ExposureSection: View {
         Section {
             ValueSlider(title: "Exposure", value: $model.recipe.tone.exposureEV,
                         range: -3...3, format: "%+.2f EV")
+            ValueSlider(title: "Highlights", value: $model.recipe.tone.highlights,
+                        range: -1...1, format: "%+.0f", scale: 100)
+            ValueSlider(title: "Shadows", value: $model.recipe.tone.shadows,
+                        range: -1...1, format: "%+.0f", scale: 100)
 
             HStack {
                 Text("White Balance")
@@ -122,11 +133,13 @@ struct ExposureSection: View {
         } header: {
             Text("Exposure & White Balance")
         } footer: {
-            Text("Linear-light gain, applied before the paper curve.")
+            Text(model.recipe.isPositive
+                 ? "Linear-light gain, applied before the base curve. Highlights / Shadows shift bright / dark tones by up to ±1.5 EV. Temperature and Tint here are fine trims on top of the RAW white balance above."
+                 : "Linear-light gain, applied before the paper curve. Highlights / Shadows shift bright / dark tones by up to ±1.5 EV.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.inversion.isReady)
+        .disabled(!model.recipe.isRenderable)
     }
 }
 
@@ -171,7 +184,7 @@ struct LevelsSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.inversion.isReady)
+        .disabled(!model.recipe.isRenderable)
     }
 
     private func levelsBinding(_ ch: Int) -> Binding<ChannelLevels> {
@@ -198,6 +211,63 @@ struct RawDecodeSection: View {
     @AppStorage("rawDecodeExpanded") private var expanded = false
 
     var body: some View {
+        if model.recipe.isPositive { positiveBody } else { negativeBody }
+    }
+
+    /// Digital frame: the camera's as-shot white balance, adjustable per frame in Kelvin.
+    @ViewBuilder private var positiveBody: some View {
+        @Bindable var model = model
+        let wb = model.effectiveRawWhiteBalance
+        Section {
+            DisclosureGroup(isExpanded: $expanded) {
+                ValueSlider(title: "Temperature",
+                            value: Binding(get: { wb?.temperature ?? 5500 },
+                                           set: { model.setRawWhiteBalance(temperature: $0) }),
+                            range: 2000...12000, format: "%.0f K",
+                            defaultValue: model.asShotWhiteBalance?.temperature ?? 5500)
+                ValueSlider(title: "Tint",
+                            value: Binding(get: { wb?.tint ?? 0 },
+                                           set: { model.setRawWhiteBalance(tint: $0) }),
+                            range: -150...150, format: "%+.0f",
+                            defaultValue: model.asShotWhiteBalance?.tint ?? 0)
+                HStack {
+                    Menu("Preset") {
+                        ForEach(Self.presets, id: \.0) { p in
+                            Button("\(p.0) (\(Int(p.1)) K)") { model.setRawWhiteBalance(temperature: p.1, tint: 0) }
+                        }
+                    }
+                    .fixedSize()
+                    Spacer()
+                    Button("As Shot") { model.resetRawWhiteBalanceToAsShot() }
+                        .disabled(model.recipe.rawWhiteBalance == nil)
+                }
+                .disabled(wb == nil)
+                Toggle("Compare: Apple default decode", isOn: $model.compareAppleDefault)
+            } label: {
+                HStack {
+                    Text("RAW White Balance")
+                    Spacer()
+                    Text(wb.map { String(format: "%.0f K · %+.0f%@", $0.temperature, $0.tint,
+                                         model.recipe.rawWhiteBalance == nil ? " · as shot" : "") } ?? "—")
+                        .font(.caption).monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } footer: {
+            if expanded {
+                Text("Digital photo: linear decode with the camera's white balance, applied in the RAW decoder (camera space). Each frame keeps its own.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    static let presets: [(String, Float)] = [
+        ("Tungsten", 3200), ("Fluorescent", 4000), ("Daylight", 5500),
+        ("Flash", 5900), ("Cloudy", 6500), ("Shade", 7500)
+    ]
+
+    @ViewBuilder private var negativeBody: some View {
         @Bindable var model = model
 
         Section {
@@ -252,7 +322,7 @@ struct PaperSection: View {
         let paper = model.recipe.paper
 
         Section {
-            Toggle("Print on paper", isOn: $model.recipe.paper.enabled)
+            Toggle(model.recipe.isPositive ? "Base curve" : "Print on paper", isOn: $model.recipe.paper.enabled)
 
             Group {
                 PaperCurveView(paper: paper)
@@ -290,20 +360,31 @@ struct PaperSection: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Reset") {
-                        model.recipe.paper = Paper(enabled: model.recipe.paper.enabled)
+                        model.recipe.paper = resetPaper
                     }
-                    .disabled(paper == Paper(enabled: paper.enabled))
+                    .disabled(paper == resetPaper)
                 }
             }
             .disabled(!paper.enabled)
         } header: {
-            Text("Paper")
+            Text(model.recipe.isPositive ? "Base Curve" : "Paper")
         } footer: {
+            if model.recipe.isPositive {
+                Text("The default look of a digital frame: a filmic curve on the linear RAW decode (contrast pivots on mid-grey, soft highlight roll-off and toe). Same controls as Paper.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
             Text("A print curve after exposure & white balance, before levels: contrast pivots on mid-grey, highlights roll into paper white instead of clipping, shadows into the paper's black (glossy deep, matte lifted). Set brightness with Exposure.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            }
         }
-        .disabled(!model.recipe.inversion.isReady)
+        .disabled(!model.recipe.isRenderable)
+    }
+
+    /// Reset target: the digital base curve for positives, the default print otherwise.
+    private var resetPaper: Paper {
+        model.recipe.isPositive ? .digital : Paper(enabled: model.recipe.paper.enabled)
     }
 
     private func presetButton(_ title: String, _ grade: Float) -> some View {
@@ -376,7 +457,7 @@ struct PresenceSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.inversion.isReady)
+        .disabled(!model.recipe.isRenderable)
     }
 }
 
@@ -413,7 +494,7 @@ struct SharpenSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.inversion.isReady)
+        .disabled(!model.recipe.isRenderable)
     }
 }
 
@@ -493,7 +574,7 @@ struct ColorMixSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.inversion.isReady)
+        .disabled(!model.recipe.isRenderable)
     }
 }
 
@@ -544,7 +625,7 @@ struct SpotSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.inversion.isReady)
+        .disabled(!model.recipe.isRenderable)
     }
 }
 
@@ -833,6 +914,40 @@ struct ReferenceSection: View {
             Text("Reference")
         } footer: {
             Text("Hold R to flash the reference in place of this frame — best for judging casts.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+
+// MARK: - Source mode (negative scan / digital positive)
+
+struct SourceModeSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section {
+            HStack {
+                Picker("Mode", selection: Binding(get: { model.recipe.source },
+                                                  set: { model.setSource($0) })) {
+                    ForEach(SourceKind.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(model.selection == nil)
+                Menu("Roll") {
+                    Button("Set Whole Roll to Negative") { model.setSourceForRoll(.negative) }
+                    Button("Set Whole Roll to Positive") { model.setSourceForRoll(.positive) }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Switch every frame of this folder")
+            }
+        } footer: {
+            Text(model.recipe.isPositive
+                 ? "Digital photo: no film-base division and no inversion. White balance as shot, filmic base curve."
+                 : "Camera scan of a colour negative: film-base division and density inversion.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

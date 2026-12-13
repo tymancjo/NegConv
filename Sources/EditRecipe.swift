@@ -15,6 +15,36 @@ struct DecodeSettings: Codable, Equatable {
     var tint: Float = 0
     /// Linear gain applied by the RAW decoder, in EV.
     var exposureEV: Float = 0
+    /// Positive (digital) frames only: ignore temperature/tint and use the camera's as-shot
+    /// white balance from the RAW file. Never set on the roll's own settings.
+    var asShot = false
+
+    /// The decode a given frame is rendered from. Negatives use the roll's fixed settings;
+    /// positive (digital) frames use their own white balance — as shot unless the user set a
+    /// Kelvin value — and no decode exposure (brightness is the tone stage's job).
+    func forFrame(_ r: EditRecipe) -> DecodeSettings {
+        guard r.isPositive else { return self }
+        if let wb = r.rawWhiteBalance {
+            return DecodeSettings(temperature: wb.temperature, tint: wb.tint, exposureEV: 0, asShot: false)
+        }
+        return DecodeSettings(temperature: 0, tint: 0, exposureEV: 0, asShot: true)
+    }
+}
+
+/// What the RAW file is: a camera scan of a colour negative (inverted), or an ordinary digital
+/// photo (positive: no film-base division, no inversion).
+enum SourceKind: String, Codable, CaseIterable, Identifiable {
+    case negative, positive
+    var id: Self { self }
+    var label: String { self == .negative ? "Negative" : "Positive" }
+}
+
+/// Per-frame RAW white balance for positive (digital) frames, in the decoder's own units.
+/// Applied by CIRAWFilter in camera space before the colour matrix — the colorimetrically right
+/// place for a large white-balance change (a gain after the matrix is only right for small ones).
+struct RawWhiteBalance: Codable, Equatable {
+    var temperature: Float
+    var tint: Float
 }
 
 /// Frame geometry. Rotation is applied first, then the horizontal flip, then the crop.
@@ -195,6 +225,11 @@ struct Tone: Codable, Equatable {
     var temperature: Float = 0
     var tint: Float = 0
     var levels = Levels()
+    /// −1…+1. Exposure change for bright tones (≈ +1 EV and above), in linear light before the
+    /// paper / base curve: negative pulls highlights down (recovery), positive brightens them.
+    var highlights: Float = 0
+    /// −1…+1. Exposure change for dark tones (centred ≈ 2.5 EV below mid-grey).
+    var shadows: Float = 0
 
     /// Linear per-channel gain = exposure × white balance.
     var gain: SIMD3<Float> {
@@ -274,10 +309,18 @@ struct Paper: Codable, Equatable {
     var shoulder: Float = 0.25
     /// Shadow roll-off softness (ln units). Larger = longer toe, more open shadows near black.
     var toe: Float = 0.5
+    /// Exposure shift into the curve, in EV (0 for prints). The digital base curve uses it so
+    /// a camera's linear decode (mid-grey well below 18 %) lands where Apple's rendering puts it.
+    var offsetEV: Float = 0
 
     static let soft = Paper(enabled: true, grade: 1.0)
     static let normal = Paper(enabled: true, grade: 1.2)
     static let hard = Paper(enabled: true, grade: 1.5)
+    /// Default "base look" for positive (digital) frames: a filmic curve fitted to Apple's
+    /// default RAW rendering (see `NegConv_positive_plan.md`), so a linear decode doesn't look
+    /// flat and dark. Fully editable — it is just the paper stage with other defaults.
+    static let digital = Paper(enabled: true, grade: 1.15, blackDensity: 2.2,
+                               shoulder: 0.3, toe: 0.45, offsetEV: 0.6)
 
     /// ln of paper-black reflectance relative to paper white.
     var lnBlack: Float { -blackDensity * logf(10) }
@@ -285,7 +328,7 @@ struct Paper: Codable, Equatable {
     /// Same maths as the kernel, for the curve thumbnail and checks. Linear in, linear out.
     func map(_ linear: Float) -> Float {
         func softplus(_ z: Float) -> Float { max(z, 0) + log1pf(expf(-abs(z))) }
-        let x = logf(max(linear, 1e-6) / 0.18)
+        let x = logf(max(linear, 1e-6) / 0.18) + offsetEV * logf(2)
         let y = grade * x + logf(0.18)
         let h = max(shoulder, 0.01), t = max(toe, 0.01)
         let y1 = -h * softplus(-y / h)
@@ -364,6 +407,14 @@ struct EditRecipe: Codable, Equatable {
     var layers: [AdjustLayer] = []
     /// Per-frame shooting data (analog), written into exports. Not part of the rendering.
     var meta = FrameMetadata()
+    /// Negative scan (default) or ordinary digital photo.
+    var source: SourceKind = .negative
+    /// Positive frames: RAW white balance in Kelvin / tint; nil = as shot.
+    var rawWhiteBalance: RawWhiteBalance? = nil
+
+    var isPositive: Bool { source == .positive }
+    /// Can be rendered as a finished picture: a positive always, a negative once it has a base.
+    var isRenderable: Bool { isPositive || inversion.isReady }
 }
 
 // MARK: - Tolerant decoding
@@ -382,7 +433,8 @@ extension DecodeSettings {
         let d = DecodeSettings()
         self.init(temperature: c.value(.temperature, d.temperature),
                   tint: c.value(.tint, d.tint),
-                  exposureEV: c.value(.exposureEV, d.exposureEV))
+                  exposureEV: c.value(.exposureEV, d.exposureEV),
+                  asShot: c.value(.asShot, d.asShot))
     }
 }
 
@@ -436,7 +488,9 @@ extension Tone {
         self.init(exposureEV: c.value(.exposureEV, d.exposureEV),
                   temperature: c.value(.temperature, d.temperature),
                   tint: c.value(.tint, d.tint),
-                  levels: c.value(.levels, d.levels))
+                  levels: c.value(.levels, d.levels),
+                  highlights: c.value(.highlights, d.highlights),
+                  shadows: c.value(.shadows, d.shadows))
     }
 }
 
@@ -455,7 +509,9 @@ extension EditRecipe {
                   sharpen: c.value(.sharpen, d.sharpen),
                   spots: c.value(.spots, d.spots),
                   layers: c.value(.layers, d.layers),
-                  meta: c.value(.meta, d.meta))
+                  meta: c.value(.meta, d.meta),
+                  source: c.value(.source, d.source),
+                  rawWhiteBalance: c.value(.rawWhiteBalance, d.rawWhiteBalance))
     }
 }
 
@@ -497,12 +553,14 @@ extension Paper {
                   grade: c.value(.grade, d.grade),
                   blackDensity: c.value(.blackDensity, d.blackDensity),
                   shoulder: c.value(.shoulder, d.shoulder),
-                  toe: c.value(.toe, d.toe))
+                  toe: c.value(.toe, d.toe),
+                  offsetEV: c.value(.offsetEV, d.offsetEV))
     }
 }
 
 extension EditRecipe {
-    /// "Before" for the before/after view: the plain inversion. Keeps geometry, spots, film base
+    /// "Before" for the before/after view: the plain inversion (for a positive: the decode with
+    /// its base curve). Keeps geometry, spots, film base
     /// and density points; resets exposure/WB, paper, levels, curves, colour mixer, presence
     /// and sharpening.
     /// Only what affects pixels — for render/histogram cache keys, so typing shooting data
@@ -516,7 +574,7 @@ extension EditRecipe {
     var before: EditRecipe {
         var r = self
         r.tone = Tone()
-        r.paper = Paper()
+        if !isPositive { r.paper = Paper() }   // a positive's "before" keeps its base curve
         r.curves = Curves()
         r.color = ColorMix()
         r.presence = Presence()

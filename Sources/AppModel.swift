@@ -73,6 +73,11 @@ final class AppModel {
             for (k, v) in recipes where oldValue[k] != v { changed.insert(k) }
             markDirty(changed)
             scheduleThumbnails(changed)
+            // Positive frames carry their own RAW white balance: re-decode when it changes.
+            if let sel = selection, changed.contains(sel),
+               rollDecode.forFrame(oldValue[sel] ?? EditRecipe()) != rollDecode.forFrame(recipes[sel] ?? EditRecipe()) {
+                scheduleDecode(debounce: true)
+            }
         }
     }
 
@@ -134,7 +139,7 @@ final class AppModel {
 
     private func canExport(_ url: URL) -> Bool {
         guard let r = recipes[url] else { return false }
-        return r.inversion.baseRect != nil || rollBaseRGB != nil
+        return r.isPositive || r.inversion.baseRect != nil || rollBaseRGB != nil
     }
 
     func exportCurrentFrame() {
@@ -165,7 +170,7 @@ final class AppModel {
         let jobs: [Exporter.Job] = urls.compactMap { u in
             guard canExport(u), let r = recipes[u] else { return nil }
             let name = u.deletingPathExtension().lastPathComponent
-            return Exporter.Job(source: u, recipe: r, decode: rollDecode,
+            return Exporter.Job(source: u, recipe: r, decode: rollDecode.forFrame(r),
                                 rollBase: r.inversion.baseRect == nil ? rollBaseRGB : nil,
                                 rollAnalysis: rollAnalysis,
                                 destination: outDir.appendingPathComponent(name)
@@ -289,7 +294,7 @@ final class AppModel {
         case .straighten:
             // Whole frame, as a positive if possible, so horizons/verticals are easy to see.
             let full = Pipeline.straightened(Pipeline.oriented(Pipeline.spotted(decode.image, recipe.spots), g), g)
-            guard recipe.inversion.isReady, !showNegative else { return full }
+            guard recipe.isRenderable, !showNegative else { return full }
             return Pipeline.positive(full, displayRecipe, detailScale: CGFloat(decode.scale))
         case .none, .whiteBalance, .spot, .colorPick, .mask:
             return processed(decode.image, scale: CGFloat(decode.scale), clip: clip)
@@ -301,7 +306,7 @@ final class AppModel {
     /// `linear` (1 = full resolution), so the sharpening radius matches the export.
     private func processed(_ linear: CIImage, scale: CGFloat, clip: Bool) -> CIImage {
         let cropped = Pipeline.framed(linear, recipe)
-        if showNegative || compareAppleDefault || !recipe.inversion.isReady { return cropped }
+        if showNegative || compareAppleDefault || !recipe.isRenderable { return cropped }
         var positive = Pipeline.positive(cropped, displayRecipe, detailScale: scale,
                                          sourceSize: linear.extent.size)
         if showMask, tool == .mask, let layer = selectedLayer {
@@ -317,9 +322,9 @@ final class AppModel {
     /// Set white balance so the clicked point (normalised in the displayed, cropped image)
     /// becomes neutral. Sampled after inversion, before the current tone, so it is absolute.
     func pickWhiteBalance(at p: CGPoint) {
-        guard let decode = currentDecode, recipe.inversion.isReady else { return }
+        guard let decode = currentDecode, recipe.isRenderable else { return }
         let cropped = Pipeline.framed(decode.image, recipe)
-        let positive = Pipeline.inverted(cropped, recipe.inversion)
+        let positive = Pipeline.inverted(cropped, recipe)
         guard let sample = Analyzer.average(positive, around: p),
               let wb = Tone.whiteBalance(neutralizing: sample) else {
             errorMessage = "That spot is too dark or clipped for a white-balance sample."
@@ -348,9 +353,9 @@ final class AppModel {
     /// the mixer (and before presence), so it reflects the colour as the mixer sees it — this
     /// also works when the image is shown in B&W.
     func pickColorBand(at p: CGPoint) {
-        guard let decode = currentDecode, recipe.inversion.isReady else { return }
+        guard let decode = currentDecode, recipe.isRenderable else { return }
         let positive = Pipeline.curved(
-            Pipeline.toned(Pipeline.inverted(Pipeline.framed(decode.image, recipe), recipe.inversion),
+            Pipeline.toned(Pipeline.inverted(Pipeline.framed(decode.image, recipe), recipe),
                            recipe.tone, recipe.paper),
             recipe.curves)
         guard let lin = Analyzer.average(positive, around: p) else { return }
@@ -621,6 +626,7 @@ final class AppModel {
     // MARK: - Copy / paste settings
 
     struct PasteOptions: Equatable {
+        var mode = true             // negative scan / digital positive
         var orientation = true      // 90° turns, flip, straighten
         var crop = false
         var baseArea = true
@@ -659,6 +665,7 @@ final class AppModel {
     private func pasted(_ s: EditRecipe, into target: EditRecipe) -> EditRecipe {
         let o = pasteOptions
         var r = target
+        if o.mode { r.source = s.source }
         if o.orientation {
             r.geometry.quarterTurns = s.geometry.quarterTurns
             r.geometry.flipHorizontal = s.geometry.flipHorizontal
@@ -682,12 +689,18 @@ final class AppModel {
         if o.whiteBalance {
             r.tone.temperature = s.tone.temperature
             r.tone.tint = s.tone.tint
+            if r.isPositive { r.rawWhiteBalance = s.rawWhiteBalance }
+        }
+        if o.exposure {
+            r.tone.highlights = s.tone.highlights
+            r.tone.shadows = s.tone.shadows
         }
         if o.levels { r.tone.levels = s.tone.levels }
         if o.colorMix { r.color = s.color }
         if o.presence { r.presence = s.presence }
         if o.sharpen { r.sharpen = s.sharpen }
         if o.paper { r.paper = s.paper }
+        else if o.mode, s.source != target.source { r = Self.switched(r, to: r.source) }
         if o.curves { r.curves = s.curves }
         if o.layers { r.layers = s.layers.map { var l = $0; l.id = UUID(); return l } }
         if o.shootingData {
@@ -805,7 +818,7 @@ final class AppModel {
     var detailIsFullRes: Bool { detailSource?.isFull ?? false }
 
     private var currentKey: FullResKey? {
-        selection.map { FullResKey(url: $0, settings: rollDecode,
+        selection.map { FullResKey(url: $0, settings: rollDecode.forFrame(recipe),
                                    mode: compareAppleDefault ? .appleDefault : .neutralLinear) }
     }
 
@@ -1117,6 +1130,7 @@ final class AppModel {
         guard let url = url ?? selection,
               let decode = preview, decode.url == url else { return }
         var r = recipes[url] ?? EditRecipe()
+        guard !r.isPositive else { return }          // digital frame: nothing to measure
         let name = url.lastPathComponent
 
         let base: SIMD3<Float>
@@ -1161,6 +1175,65 @@ final class AppModel {
         if recipes[url] != r { recipes[url] = r }
         errorMessage = nil
     }
+
+    // MARK: - Positive (digital photo) mode
+
+    /// Switch the selected frame between negative scan and digital positive.
+    func setSource(_ kind: SourceKind) {
+        guard selection != nil, recipe.source != kind else { return }
+        recipe = Self.switched(recipe, to: kind)
+        tool = .none
+        showNegative = false
+        refreshInversion()
+    }
+
+    /// Switch every frame of the roll (opened or not) and remember it for new frames.
+    func setSourceForRoll(_ kind: SourceKind) {
+        var all = recipes
+        for url in files {
+            let r = all[url] ?? EditRecipe()
+            if r.source != kind { all[url] = Self.switched(r, to: kind) }
+        }
+        recipes = all
+        tool = .none
+        showNegative = false
+        refreshInversion()
+    }
+
+    /// The base look comes with the mode: switching to positive turns on the digital base curve
+    /// (unless a curve is already set up); switching back removes it if it is untouched.
+    nonisolated static func switched(_ r: EditRecipe, to kind: SourceKind) -> EditRecipe {
+        var r = r
+        r.source = kind
+        switch kind {
+        case .positive:
+            if !r.paper.enabled { r.paper = .digital }
+        case .negative:
+            if r.paper == .digital { r.paper = Paper() }
+            r.rawWhiteBalance = nil
+        }
+        return r
+    }
+
+    /// As-shot white balance of the open frame (from its last decode).
+    var asShotWhiteBalance: RawWhiteBalance? {
+        guard let p = currentDecode else { return nil }
+        return RawWhiteBalance(temperature: p.asShotTemperature, tint: p.asShotTint)
+    }
+
+    /// The white balance the open positive frame is decoded with (its own, else as shot).
+    var effectiveRawWhiteBalance: RawWhiteBalance? {
+        recipe.rawWhiteBalance ?? asShotWhiteBalance
+    }
+
+    func setRawWhiteBalance(temperature: Float? = nil, tint: Float? = nil) {
+        guard recipe.isPositive, var wb = effectiveRawWhiteBalance else { return }
+        if let temperature { wb.temperature = temperature }
+        if let tint { wb.tint = tint }
+        recipe.rawWhiteBalance = wb
+    }
+
+    func resetRawWhiteBalanceToAsShot() { recipe.rawWhiteBalance = nil }
 
     // MARK: - Roll commands
 
@@ -1240,6 +1313,7 @@ final class AppModel {
             let name = url.lastPathComponent
             guard !rollExcluded.contains(name) else { continue }
             guard let r = recipes[url], r.geometry.crop != Geometry().crop else { uncropped += 1; continue }
+            guard !r.isPositive else { continue }        // digital frames aren't film
             guard r.inversion.baseRect != nil || rb != nil else { noBase += 1; continue }
             out.append(AnalysisCandidate(url: url, name: name, recipe: r,
                                          fingerprint: Fingerprint.frame(r, decode: rollDecode, rollBase: rb)))
@@ -1398,7 +1472,7 @@ final class AppModel {
 
     var referenceKey: ReferenceKey? {
         guard let url = referenceURL, let r = recipes[url] else { return nil }
-        return ReferenceKey(url: url, decode: rollDecode, recipe: r.rendering,
+        return ReferenceKey(url: url, decode: rollDecode.forFrame(r), recipe: r.rendering,
                             rollBase: r.inversion.baseRect == nil ? rollBaseRGB : nil,
                             analysis: rollAnalysis)
     }
@@ -1406,8 +1480,8 @@ final class AppModel {
     /// Pin the selected frame as the roll's reference (⇧R).
     func setReference() {
         guard let url = selection else { return }
-        guard recipes[url]?.inversion.isReady == true else {
-            errorMessage = "Invert this frame first (sample the film base), then pin it as reference."
+        guard recipes[url]?.isRenderable == true else {
+            errorMessage = "Invert this frame first (sample the film base) or switch it to Positive, then pin it as reference."
             return
         }
         referenceName = url.lastPathComponent
@@ -1467,7 +1541,7 @@ final class AppModel {
             colorSpace: RenderEngine.workingSpace, deferred: false) else { return }
         guard !Task.isCancelled else { return }
         referenceImage = CIImage(cgImage: cg, options: [.colorSpace: RenderEngine.workingSpace])
-        referenceMeasured = (r, Pipeline.inverted(framed, r.inversion))
+        referenceMeasured = (r, Pipeline.inverted(framed, r))
         renderedReferenceKey = key
     }
 
@@ -1477,6 +1551,7 @@ final class AppModel {
     nonisolated static func measuredInversion(_ recipe: EditRecipe, on image: CIImage,
                                   rollBase: SIMD3<Float>?, roll: RollAnalysis?) -> EditRecipe? {
         var r = recipe
+        if r.isPositive { return r }                 // digital frame: no base, no inversion
         if let src = r.inversion.baseRect {
             let e = image.extent
             let px = CGRect(x: e.minX + src.minX * e.width, y: e.minY + src.minY * e.height,
@@ -1501,7 +1576,7 @@ final class AppModel {
     }
 
     var canMatchReference: Bool {
-        referenceMeasured != nil && !isReferenceFrame && recipe.inversion.isReady
+        referenceMeasured != nil && !isReferenceFrame && recipe.isRenderable
     }
 
     /// Set temperature/tint so this frame's midtone grey-world balance matches the reference's.
@@ -1509,12 +1584,12 @@ final class AppModel {
     /// wanted gain g = g_ref · mean_ref / mean_cur, normalised to green (exposure untouched).
     /// Two passes, because the midtone mask depends on the gain.
     func matchWhiteBalanceToReference() {
-        guard let ref = referenceMeasured, let decode = currentDecode, recipe.inversion.isReady else { return }
+        guard let ref = referenceMeasured, let decode = currentDecode, recipe.isRenderable else { return }
         guard let refMean = Analyzer.greyWorld(ref.inverted, gain: ref.recipe.tone.gain) else {
             errorMessage = "The reference has too few neutral midtones to match against."
             return
         }
-        let cur = Pipeline.inverted(Pipeline.framed(decode.image, recipe), recipe.inversion)
+        let cur = Pipeline.inverted(Pipeline.framed(decode.image, recipe), recipe)
         var tone = recipe.tone
         for _ in 0..<2 {
             guard let curMean = Analyzer.greyWorld(cur, gain: tone.gain) else {
@@ -1603,7 +1678,7 @@ final class AppModel {
             isDecoding = false
             return
         }
-        let settings = rollDecode
+        let settings = rollDecode.forFrame(recipe)
         let mode: DecodeMode = compareAppleDefault ? .appleDefault : .neutralLinear
         dropFullResIfStale()        // new frame or new decode settings: the full-res copy is invalid
 
@@ -1731,10 +1806,10 @@ extension AppModel {
     /// Measured on the preview after inversion, exposure/WB, paper and per-channel levels —
     /// exactly the input of the master levels.
     func autoMasterLevels(black: Bool = true, white: Bool = true) {
-        guard let decode = preview, decode.url == selection, recipe.inversion.isReady else { return }
+        guard let decode = preview, decode.url == selection, recipe.isRenderable else { return }
         var r = recipe
         r.tone.levels.master = ChannelLevels()
-        let toned = Pipeline.toned(Pipeline.inverted(Pipeline.framed(decode.image, r), r.inversion),
+        let toned = Pipeline.toned(Pipeline.inverted(Pipeline.framed(decode.image, r), r),
                                    r.tone, r.paper)
         guard let pts = Analyzer.autoLevels(toned) else { return }
         // Endpoints are measured in the master's INPUT space, so each is independent of the other.

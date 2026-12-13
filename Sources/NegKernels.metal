@@ -91,14 +91,28 @@ float4 negInvert(sample_t s, float3 base, float3 dWhite, float3 slope, float lbp
 ///      mid-grey (0.18 stays 0.18), soft shoulder into paper white (1.0), soft toe into paper black.
 ///   3. levels (as above).
 /// No clamping anywhere: values outside 0…1 survive to the output stage (paper maps into 0…1).
-/// paper: x = on (0/1), y = grade, z = ln(paper black), w = unused; soft: x = shoulder, y = toe.
+/// paper: x = on (0/1), y = grade, z = ln(paper black), w = input offset (ln units); soft: x = shoulder, y = toe.
 float4 negTone(sample_t s, float3 gain,
                float3 cBlack, float3 cWhite, float3 cGamma,
                float3 master /* x = black, y = white, z = gamma */,
-               float4 paper, float2 soft) {
+               float4 paper, float2 soft, float2 hs /* x = highlights, y = shadows */) {
     float3 lin = unpremul(s) * gain;
+    // Highlights / shadows: one exposure change per pixel (same gain on R, G, B, so hue and
+    // saturation ratios are kept), weighted by the pixel's luminance in EV from mid-grey.
+    //   highlights: smoothstep from 0 to +2.5 EV, so it reaches everything up to clipping
+    //   shadows:    Gaussian around −2.5 EV (σ ≈ 1.8 EV): opens shadows, leaves black and mids
+    // Max ±1.5 EV. Both weights are flat enough that the tone curve stays monotonic
+    // (no tonal reversals) over the whole slider range.
+    if (hs.x != 0.0 || hs.y != 0.0) {
+        float Y = dot(max(lin, float3(0.0)), float3(0.2126, 0.7152, 0.0722));
+        float ev = log2(max(Y, 1.0e-6) / 0.18);
+        float wh = smoothstep(0.0, 2.5, ev);
+        float zs = (ev + 2.5) / 1.8;
+        float ws = exp(-zs * zs);
+        lin *= exp2(1.5 * (hs.x * wh + hs.y * ws));
+    }
     if (paper.x > 0.5) {
-        float3 x = log(max(lin, float3(1.0e-6)) / 0.18);
+        float3 x = log(max(lin, float3(1.0e-6)) / 0.18) + paper.w;   // w = base-curve offset (ln)
         float3 y = paper.y * x + log(0.18);
         float3 y1 = -soft.x * softplus(-y / soft.x);                      // shoulder → paper white
         float3 yo = paper.z + soft.y * softplus((y1 - paper.z) / soft.y); // toe → paper black

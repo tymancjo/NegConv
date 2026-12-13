@@ -224,7 +224,7 @@ enum HelpContent {
             "**Points** — **Roll colour** (default): the roll's colour balance, fitted to each frame's range so no channel clips; neighbouring frames match and a sunset stays a sunset. **Frame**: each frame's own percentiles. **Roll**: identical points for the whole roll. Editing a density slider switches to manual."
         ]),
         HelpStep(title: "Exposure & white balance", body: [
-            "**⇧W** and click something neutral, then set Exposure."
+            "**⇧W** and click something neutral, then set Exposure. **Highlights / Shadows** darken or brighten only the bright / dark tones (up to ±1.5 EV)."
         ]),
         HelpStep(title: "Layers (local adjustments)", body: [
             "Burning and dodging under the enlarger — e.g. the graduated ND you didn't have on the camera. **+ Gradient**: drag ● (full effect) and ○ (fade end) on the image; ◆ or the dashed midline moves it. **+ Radial**: ◆ move, ● size & angle, ○ width, Feather; **Outside** for a vignette.",
@@ -255,6 +255,10 @@ enum HelpContent {
         ]),
         HelpStep(title: "Export", body: [
             "**⌘E** exports the frame, **⇧⌘E** the roll, into `NegConv Export/`. Format and size: **⌥⌘E**."
+        ]),
+        HelpStep(title: "Digital photos (Positive mode)", body: [
+            "For ordinary digital RAWs: pick **Positive** at the top of the inspector, or **Roll ▸ Set Whole Roll to Positive**. No film base, no inversion.",
+            "**RAW White Balance**: as shot from the camera, adjustable in Kelvin / tint (presets, **As Shot**). **Base Curve** (the Paper section) gives the default look — tweak or Reset. Everything else works as for negatives; exports keep the camera's EXIF."
         ])
     ]
 

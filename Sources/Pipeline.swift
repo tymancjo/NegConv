@@ -126,9 +126,15 @@ enum Pipeline {
         ]) ?? image
     }
 
+    /// The positive before tone: the inversion for a negative, the decode itself for a
+    /// positive (digital) frame.
+    static func inverted(_ image: CIImage, _ r: EditRecipe) -> CIImage {
+        r.isPositive ? image : inverted(image, r.inversion)
+    }
+
     // MARK: Tone
 
-    /// Exposure/WB gain → optional paper curve → levels, in one kernel.
+    /// Exposure/WB gain → highlights/shadows → optional paper (base) curve → levels, in one kernel.
     static func toned(_ image: CIImage, _ t: Tone, _ p: Paper = Paper()) -> CIImage {
         guard t != Tone() || p.enabled else { return image }
         let l = t.levels
@@ -143,8 +149,10 @@ enum Pipeline {
             v3(l.red.white, l.green.white, l.blue.white),
             v3(max(l.red.gamma, 0.01), max(l.green.gamma, 0.01), max(l.blue.gamma, 0.01)),
             v3(l.master.black, l.master.white, max(l.master.gamma, 0.01)),
-            CIVector(x: p.enabled ? 1 : 0, y: CGFloat(max(p.grade, 0.05)), z: CGFloat(p.lnBlack), w: 0),
-            CIVector(x: CGFloat(max(p.shoulder, 0.01)), y: CGFloat(max(p.toe, 0.01)))
+            CIVector(x: p.enabled ? 1 : 0, y: CGFloat(max(p.grade, 0.05)), z: CGFloat(p.lnBlack),
+                     w: CGFloat(p.offsetEV * logf(2))),
+            CIVector(x: CGFloat(max(p.shoulder, 0.01)), y: CGFloat(max(p.toe, 0.01))),
+            CIVector(x: CGFloat(t.highlights), y: CGFloat(t.shadows))
         ]) ?? image
     }
 
@@ -209,7 +217,7 @@ enum Pipeline {
         ]) ?? image
     }
 
-    /// Everything after geometry: inversion → tone (gain, paper, levels) → curves → colour mixer
+    /// Everything after geometry: inversion (skipped for positive frames) → tone (gain, paper, levels) → curves → colour mixer
     /// → presence → sharpen. The mixer runs before presence so its per-colour luminance still sees
     /// colour when Saturation −100 turns the image black & white (B&W channel mixing).
     /// Sharpening is last, on the finished tones, so contrast changes don't re-shape its halos.
@@ -221,7 +229,7 @@ enum Pipeline {
                          sourceSize: CGSize? = nil) -> CIImage {
         let masks = activeLayerMasks(r.layers, extent: framed.extent,
                                      space: sourceSize.map { LayerSpace(geometry: r.geometry, sourceSize: $0) })
-        let exposed = locallyExposed(inverted(framed, r.inversion), masks)
+        let exposed = locallyExposed(inverted(framed, r), masks)
         let toned = locallySaturated(
             presenced(colorMixed(curved(toned(exposed, r.tone, r.paper), r.curves), r.color), r.presence),
             masks)

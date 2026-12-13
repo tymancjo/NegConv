@@ -62,7 +62,7 @@ struct CurvesSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.inversion.isReady)
+        .disabled(!model.recipe.isRenderable)
     }
 
     private func deleteSelected() {

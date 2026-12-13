@@ -9,6 +9,7 @@ struct PasteSettingsSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Paste Settings").font(.headline)
 
+            Toggle("Negative / Positive mode", isOn: $model.pasteOptions.mode)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Geometry").font(.subheadline).foregroundStyle(.secondary)
                 Toggle("Rotation, flip and straighten", isOn: $model.pasteOptions.orientation)
@@ -21,9 +22,9 @@ struct PasteSettingsSheet: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Tone").font(.subheadline).foregroundStyle(.secondary)
-                Toggle("Exposure", isOn: $model.pasteOptions.exposure)
+                Toggle("Exposure, highlights and shadows", isOn: $model.pasteOptions.exposure)
                 Toggle("White balance", isOn: $model.pasteOptions.whiteBalance)
-                Toggle("Paper (print curve)", isOn: $model.pasteOptions.paper)
+                Toggle("Paper / base curve", isOn: $model.pasteOptions.paper)
                 Toggle("Levels", isOn: $model.pasteOptions.levels)
                 Toggle("Curves", isOn: $model.pasteOptions.curves)
                 Toggle("Saturation and vibrance", isOn: $model.pasteOptions.presence)

@@ -9,13 +9,13 @@ extension AppModel {
     /// What a frame's thumbnail should show: an edited frame (one that would export) as a small
     /// positive through the real pipeline, everything else as the camera's embedded negative.
     func thumbnailSource(for url: URL) -> ThumbnailSource {
-        guard let r = recipes[url], r.inversion.baseRect != nil || rollBaseRGB != nil else {
+        guard let r = recipes[url], r.isPositive || r.inversion.baseRect != nil || rollBaseRGB != nil else {
             return .embedded
         }
         return .positive(ThumbnailPositiveInputs(
             name: url.lastPathComponent,
             recipe: r.rendering,
-            decode: rollDecode,
+            decode: rollDecode.forFrame(r),
             rollBase: r.inversion.baseRect == nil ? rollBaseRGB : nil,
             analysis: r.inversion.pointSource == .frame ? nil : rollAnalysis))
     }
@@ -52,7 +52,7 @@ extension AppModel {
     /// measured on that decode (as shown in the editor), downsized to thumbnail size.
     private func liveThumbnail() -> CGImage? {
         guard let selection, let decode = preview, decode.url == selection,
-              !compareAppleDefault, recipe.inversion.isReady else { return nil }
+              !compareAppleDefault, recipe.isRenderable else { return nil }
         let r = recipe
         return ThumbnailRenderer.render(Pipeline.positive(Pipeline.framed(decode.image, r), r, detailScale: 0,
                                                                   sourceSize: decode.image.extent.size))
@@ -99,7 +99,7 @@ extension AppModel {
     var editedCount: Int {
         files.filter { u in
             guard let r = recipes[u] else { return false }
-            return r.inversion.baseRect != nil || rollBaseRGB != nil
+            return r.isPositive || r.inversion.baseRect != nil || rollBaseRGB != nil
         }.count
     }
 }
