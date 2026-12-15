@@ -124,18 +124,22 @@ private struct ImportGrid: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
+                // Snapshot the plan once per body pass. SwiftUI can re-run a ForEach child with its
+                // old element after the model changed (eject / new card empties `plan.files`), so
+                // the closures must never index into the live `model.plan` with a stale range.
+                let plan = model.plan
                 LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
-                    ForEach(Array(model.plan.groups.enumerated()), id: \.element.lowerBound) { gi, g in
+                    ForEach(rollSections(plan)) { section in
                         Section {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: tileSize, maximum: tileSize * 1.4),
                                                          spacing: 8)], spacing: 8) {
-                                ForEach(g, id: \.self) { i in
-                                    tile(model.plan.files[i], index: i, group: g).id(model.plan.files[i].url)
+                                ForEach(section.tiles, id: \.file.url) { t in
+                                    tile(t.file, index: t.index, group: section.range).id(t.file.url)
                                 }
                             }
                             .padding(.horizontal, 12)
                         } header: {
-                            header(g, number: gi)
+                            header(section, plan: plan)
                         }
                     }
                 }
@@ -188,9 +192,26 @@ private struct ImportGrid: View {
         }
     }
 
-    private func header(_ g: Range<Int>, number: Int) -> some View {
-        let key = model.plan.key(of: g)
-        let included = model.plan.included(g)
+    /// One roll as the grid shows it: the files are copied out of the plan, not indexed later.
+    private struct RollSection: Identifiable {
+        let number: Int
+        let range: Range<Int>
+        let key: URL
+        let tiles: [(index: Int, file: ImportSource)]
+        var id: URL { key }
+    }
+
+    private func rollSections(_ plan: ImportPlan) -> [RollSection] {
+        plan.groups.enumerated().compactMap { gi, g in
+            guard !g.isEmpty, g.upperBound <= plan.files.count else { return nil }
+            return RollSection(number: gi, range: g, key: plan.files[g.lowerBound].url,
+                               tiles: g.map { ($0, plan.files[$0]) })
+        }
+    }
+
+    private func header(_ section: RollSection, plan: ImportPlan) -> some View {
+        let g = section.range, number = section.number, key = section.key
+        let included = section.tiles.map(\.file).filter { !plan.skipped.contains($0.url) }
         let skipped = g.count - included.count
         let bytes = included.reduce(Int64(0)) { $0 + $1.bytes }
         let name = model.rollName(key)
