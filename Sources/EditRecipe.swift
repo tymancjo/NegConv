@@ -204,7 +204,7 @@ struct Inversion: Codable, Equatable {
 enum PointSource: String, Codable, CaseIterable, Identifiable {
     /// This frame's own 0.3 % / 99.7 % percentiles (content decides the colour balance).
     case frame
-    /// The roll's pooled percentiles: identical inversion for every frame.
+    /// The roll's points (median of the frames' points): identical inversion for every frame.
     case roll
     /// Colour balance from the roll, density level (mean over channels) from the frame.
     case rollColor

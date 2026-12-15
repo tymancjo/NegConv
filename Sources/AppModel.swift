@@ -50,7 +50,7 @@ final class AppModel {
         }
     }
 
-    // MARK: - Roll (shared base, pooled analysis) — `NegConv Roll.json`
+    // MARK: - Roll (shared base, roll analysis) — `NegConv Roll.json`
 
     /// Film base shared by the roll; frames without their own sample use it.
     private(set) var rollBase: RollBase? { didSet { if oldValue != rollBase { saveRoll(); scheduleThumbnails(Set(files)) } } }
@@ -1470,7 +1470,7 @@ final class AppModel {
         return current == a.frames ? .current : .stale
     }
 
-    /// Measure every candidate frame (small decode, cached per frame) and pool the histograms.
+    /// Measure every candidate frame (small decode, cached per frame) and combine their points.
     func analyseRoll() {
         guard !isAnalysing else { return }
         let cands = analysisCandidates().frames
@@ -1484,12 +1484,13 @@ final class AppModel {
         analysisProgress = 0
         analysisTask = Task {
             defer { isAnalysing = false }
-            var hists: [DensityHistogram] = []
+            var points: [String: FramePoints] = [:]
             var used: [String: String] = [:]
             for (i, c) in cands.enumerated() {
                 guard !Task.isCancelled else { return }
                 if let cached = histogramCache[c.name], cached.fingerprint == c.fingerprint {
-                    hists.append(cached.hist)
+                    let p = cached.hist.points()
+                    points[c.name] = FramePoints(black: p.black, white: p.white)
                     used[c.name] = c.fingerprint
                 } else {
                     let h = await Task.detached(priority: .userInitiated) {
@@ -1497,19 +1498,22 @@ final class AppModel {
                     }.value
                     if let h {
                         histogramCache[c.name] = (c.fingerprint, h)
-                        hists.append(h)
+                        let p = h.points()
+                        points[c.name] = FramePoints(black: p.black, white: p.white)
                         used[c.name] = c.fingerprint
                     }
                 }
                 analysisProgress = Double(i + 1) / Double(cands.count)
             }
             guard !Task.isCancelled, decode == rollDecode else { return }
-            guard let pooled = DensityHistogram.pooled(hists) else {
+            // Per-frame points, combined robustly (median white, lower-quartile black) so a few
+            // over- or underexposed frames can't shift the whole roll. See `RollAnalysis`.
+            guard let pts = RollAnalysis.combine(Array(points.values)) else {
                 errorMessage = "Roll analysis failed — no frame could be measured."
                 return
             }
-            let pts = pooled.points()
-            rollAnalysis = RollAnalysis(dBlack: pts.black, dWhite: pts.white, frames: used, date: Date())
+            rollAnalysis = RollAnalysis(dBlack: pts.black, dWhite: pts.white, frames: used, date: Date(),
+                                        framePoints: points)
             refreshInversion()
         }
     }

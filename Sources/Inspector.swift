@@ -897,11 +897,36 @@ struct RollSection: View {
             if let a = model.rollAnalysis {
                 LabeledContent("Roll black D", value: rgb(a.dBlack)).monospacedDigit()
                 LabeledContent("Roll white D", value: rgb(a.dWhite)).monospacedDigit()
+                let flagged = a.flagged
+                if a.framePoints == nil {
+                    Text("Re-analyse to check frames for over- and underexposure.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if flagged.isEmpty {
+                    Label("No over- or underexposed frames", systemImage: "checkmark")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(flagged) { f in
+                        Button {
+                            if let url = model.files.first(where: { $0.lastPathComponent == f.name }) {
+                                model.selection = url
+                            }
+                        } label: {
+                            HStack {
+                                ExposureBadge(exposure: f.exposure)
+                                Text(f.name).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .help(f.exposure.help)
+                    }
+                }
             }
         } header: {
             InspectorHeader("Roll")
         } footer: {
-            Text("Pools the densities of all cropped frames into one black/white point set. Uncropped frames are skipped: rebate and holder would distort it.")
+            Text("Measures every cropped frame and takes the median of their points (black: lower quartile), so a few badly exposed frames can't shift the roll. Frames far off the roll get a Dense / Thin flag. Uncropped frames are skipped: rebate and holder would distort it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

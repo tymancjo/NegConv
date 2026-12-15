@@ -221,6 +221,7 @@ enum HelpContent {
         ]),
         HelpStep(title: "Crop the rest and analyse the roll", body: [
             "Crop the other frames (paste the crop with **⇧⌘V** if the holder didn't move), then **Analyse Roll** in the Roll section (~2 s per frame). Exclude blank frames and test shots (**Exclude frame**, or right-click in the list).",
+            "The roll points are the median of the frames' own points, so one or two badly exposed frames don't shift the roll. Frames whose density range is far off the roll's get a **Dense** (overexposed in camera) or **Thin** (underexposed) badge in the grid and the Roll section: they keep the roll colour but may want their own exposure or levels, and dense ones are worth re-scanning at +1.5 EV.",
             "**Points** — **Roll colour** (default): the roll's colour balance, fitted to each frame's range so no channel clips; neighbouring frames match and a sunset stays a sunset. **Frame**: each frame's own percentiles. **Roll**: identical points for the whole roll. Editing a density slider switches to manual."
         ]),
         HelpStep(title: "Exposure & white balance", body: [
@@ -298,7 +299,7 @@ enum HelpContent {
         "## Next to each RAW file",
         "`<name>.NEF.negconv.json` (or `.CR3`, `.RAF`, …) — the frame's recipe (incl. per-frame shooting data) plus the roll decode settings. Autosaved.",
         "## In the roll folder",
-        "`NegConv Roll.json` — roll decode settings (authoritative), roll film base (frame, area, RGB), excluded frames, reference frame, roll info (shooting data) and the roll analysis (pooled density points + per-frame fingerprints for the “out of date” check).",
+        "`NegConv Roll.json` — roll decode settings (authoritative), roll film base (frame, area, RGB), excluded frames, reference frame, roll info (shooting data) and the roll analysis (roll density points, each frame's own points + per-frame fingerprints for the “out of date” check).",
         "`NegConv Import.json` — written by Import Rolls: which card file became which frame (original name, capture time, size, SHA-256); used to recognise files already imported.",
         "## In a folder of retagged exports",
         "`NegConv Retag.json` — roll info and per-frame overrides of the Retag window.",

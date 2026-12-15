@@ -130,7 +130,7 @@ struct ThumbnailImage: View {
     }
 }
 
-/// Status icons of a frame: excluded, reference, roll-base frame, edited.
+/// Status icons of a frame: excluded, dense/thin, reference, roll-base frame, edited.
 struct FrameBadges: View {
     @Environment(AppModel.self) private var model
     let url: URL
@@ -142,6 +142,10 @@ struct FrameBadges: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .help("Excluded from roll analysis")
+            }
+            if let e = model.rollAnalysis?.exposure(of: url.lastPathComponent) {
+                ExposureBadge(exposure: e)
+                    .help(e.help)
             }
             if model.referenceName == url.lastPathComponent {
                 Image(systemName: "pin.fill")
@@ -176,5 +180,19 @@ struct FrameContextMenu: View {
         Button(model.isExcluded(url) ? "Include in Roll Analysis" : "Exclude from Roll Analysis") {
             model.toggleExcluded(url)
         }
+    }
+}
+
+/// Small "Dense" / "Thin" tag for a frame whose density range is far off the roll's.
+struct ExposureBadge: View {
+    let exposure: FrameExposure
+
+    var body: some View {
+        Text(exposure.label)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .foregroundStyle(.white)
+            .background(exposure == .dense ? Color.orange : Color.blue, in: RoundedRectangle(cornerRadius: 3))
     }
 }

@@ -17,13 +17,101 @@ struct RollBase: Codable, Equatable {
     var decode: DecodeSettings
 }
 
-/// Pooled density statistics of the roll (0.3 % / 99.7 % of all analysed frames together).
+/// One frame's own black/white densities (0.3 % / 99.7 %), as measured by the roll analysis.
+struct FramePoints: Codable, Equatable {
+    var black: SIMD3<Float>
+    var white: SIMD3<Float>
+}
+
+/// How a frame's density range sits against the roll's: a hint for scanning and editing,
+/// never applied automatically.
+enum FrameExposure: Equatable {
+    /// Highlights far denser than the roll's white, or no thin shadows at all: overexposed
+    /// in camera. Blue highlights are often at the scan's noise floor; bracket the scan.
+    case dense
+    /// Every channel's highlights well below the roll's white: underexposed or flat light.
+    case thin
+
+    var label: String {
+        switch self {
+        case .dense: "Dense"
+        case .thin: "Thin"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .dense: "Dense negative (overexposed in camera): highlights well above the roll's white point. Expect clipped or noisy blue highlights; scan it again at +1.5 EV if it matters."
+        case .thin: "Thin negative (underexposed or flat light): highlights well below the roll's white point. May need more exposure or contrast."
+        }
+    }
+}
+
+/// Roll density points. Each frame is measured on its own (0.3 % / 99.7 %), then combined
+/// per channel: white = median of the frames' whites, black = lower quartile of their blacks.
+///
+/// Why not one pooled histogram: a couple of heavily overexposed frames (snow) put their dense
+/// highlights, often blue at the sensor's noise floor, straight into the pooled 99.7 %, which
+/// lifted the roll's blue white by ~0.45 D and turned every normal frame's highlights yellow.
+/// A median ignores such outliers. Black uses the lower quartile instead: a frame with no deep
+/// shadows (snow, fog) has a high black, but frames that do have shadows share the film's
+/// real base + fog, so the lower part of the distribution is the meaningful one.
 struct RollAnalysis: Codable, Equatable {
     var dBlack: SIMD3<Float>
     var dWhite: SIMD3<Float>
     /// Frame file name → fingerprint of the inputs it was measured with (staleness check).
     var frames: [String: String]
     var date: Date
+    /// Each analysed frame's own points (nil in analyses saved before 1.3).
+    var framePoints: [String: FramePoints]?
+
+    /// White more than this above the roll's in any channel → dense.
+    static let denseWhiteMargin: Float = 0.25
+    /// Black more than this above the roll's in every channel → dense (no shadows at all).
+    static let denseBlackMargin: Float = 0.30
+    /// White more than this below the roll's in every channel → thin.
+    static let thinWhiteMargin: Float = 0.12
+
+    /// Combine per-frame points into roll points (see the type comment).
+    static func combine(_ pts: [FramePoints]) -> (black: SIMD3<Float>, white: SIMD3<Float>)? {
+        guard !pts.isEmpty else { return nil }
+        var black = SIMD3<Float>(repeating: 0), white = SIMD3<Float>(repeating: 1)
+        for c in 0..<3 {
+            black[c] = quantile(pts.map { $0.black[c] }, 0.25)
+            white[c] = max(quantile(pts.map { $0.white[c] }, 0.5), black[c] + 0.05)
+        }
+        return (black, white)
+    }
+
+    /// Linear-interpolated quantile (q in 0…1) of a non-empty list.
+    private static func quantile(_ v: [Float], _ q: Float) -> Float {
+        let s = v.sorted()
+        let pos = q * Float(s.count - 1)
+        let i = Int(pos.rounded(.down))
+        let t = pos - Float(i)
+        return i + 1 < s.count ? s[i] + (s[i + 1] - s[i]) * t : s[i]
+    }
+
+    /// Exposure flag of an analysed frame, or nil when it is normal or wasn't analysed.
+    func exposure(of name: String) -> FrameExposure? {
+        guard let p = framePoints?[name] else { return nil }
+        let dw = p.white - dWhite
+        let db = p.black - dBlack
+        if dw.max() > Self.denseWhiteMargin || db.min() > Self.denseBlackMargin { return .dense }
+        if dw.max() < -Self.thinWhiteMargin { return .thin }
+        return nil
+    }
+
+    struct Flagged: Identifiable {
+        let name: String
+        let exposure: FrameExposure
+        var id: String { name }
+    }
+
+    /// Analysed frames carrying a flag, sorted by name.
+    var flagged: [Flagged] {
+        (framePoints ?? [:]).keys.sorted().compactMap { n in exposure(of: n).map { Flagged(name: n, exposure: $0) } }
+    }
 }
 
 /// `<roll folder>/NegConv Roll.json`.
