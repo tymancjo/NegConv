@@ -1,3 +1,4 @@
+import Accelerate
 import CoreImage
 import simd
 
@@ -95,15 +96,33 @@ enum Analyzer {
         guard let (buf, count) = renderSmall(image, maxEdge: 400, colorSpace: RenderEngine.displaySpace),
               count > 0 else { return nil }
         var h = Histogram(bins: bins)
-        for i in 0..<count {
-            for c in 0..<3 {
-                let v = buf[i * 4 + c]
-                guard v.isFinite else { continue }
-                if v <= 0.0 { h.clipLow[c] += 1 }
-                if v >= 1.0 { h.clipHigh[c] += 1 }
-                let b = min(max(Int(v * Float(bins)), 0), bins - 1)
-                h.counts[c][b] += 1
+        // Accelerate instead of a loop over the pixels: this runs after every adjustment, and the
+        // loop takes ~80 ms in a Debug build.
+        let n = vDSP_Length(count)
+        var binned = [[vImagePixelCount]](repeating: [vImagePixelCount](repeating: 0, count: bins), count: 3)
+        var plane = [Float](repeating: 0, count: count)
+        for c in 0..<3 {
+            buf.withUnsafeBufferPointer { cblas_scopy(Int32(count), $0.baseAddress! + c, 4, &plane, 1) }
+            if !vDSP.sum(plane).isFinite {              // a broken pixel: count it as mid-grey
+                for i in 0..<count where !plane[i].isFinite { plane[i] = 0.5 }
             }
+            // vDSP_vlim gives +1 where v ≥ limit, else −1, so the sum counts the clipped pixels.
+            var one: Float = 1, zero: Float = 0, sum: Float = 0
+            var side = [Float](repeating: 0, count: count)
+            vDSP_vlim(plane, 1, &one, &one, &side, 1, n)
+            vDSP_sve(side, 1, &sum, n)
+            h.clipHigh[c] = (Float(count) + sum) / 2
+            vDSP_vlim(vDSP.multiply(-1, plane), 1, &zero, &one, &side, 1, n)
+            vDSP_sve(side, 1, &sum, n)
+            h.clipLow[c] = (Float(count) + sum) / 2
+            // Values outside 0…1 go to the end bins.
+            plane.withUnsafeMutableBufferPointer { p in
+                var src = vImage_Buffer(data: p.baseAddress!, height: 1, width: vImagePixelCount(count),
+                                        rowBytes: count * MemoryLayout<Float>.stride)
+                _ = vImageHistogramCalculation_PlanarF(&src, &binned[c], UInt32(bins), 0, 1,
+                                                       vImage_Flags(kvImageNoFlags))
+            }
+            h.counts[c] = binned[c].map(Float.init)
         }
         h.clipLow /= Float(count)
         h.clipHigh /= Float(count)
@@ -179,8 +198,8 @@ enum Analyzer {
         densityMeasurement(image, base: base, lowFraction: lowFraction, highFraction: highFraction)?.points
     }
 
-    /// The percentile points together with the density cells (≤ 512 px grid) they came from, for
-    /// the neutral-axis fit. The cells are averaged in linear light BEFORE the log, so noise in
+    /// The percentile points together with an even sample of the density cells (≤ 512 px grid)
+    /// they came from, for the neutral-axis fit. The cells are averaged in linear light BEFORE the log, so noise in
     /// the dim blue channel doesn't count as density.
     static func densityMeasurement(_ image: CIImage,
                                    base: SIMD3<Float>,
@@ -206,33 +225,49 @@ enum Analyzer {
         }
 
         // Inset by a few pixels: the blur pulls in clamped edge pixels at the crop border.
+        // Whole-array Accelerate calls, because this runs on the main actor each time a frame is
+        // opened or re-measured, and plain loops over the pixels take ~0.5 s in a Debug build.
         let inset = 2
-        var channels: [[Float]] = [[], [], []]
-        for c in 0..<3 { channels[c].reserveCapacity(w * h) }
-        var cells: [SIMD3<Float>] = []
-        cells.reserveCapacity(w * h)
-        for y in inset..<(h - inset) {
-            for x in inset..<(w - inset) {
-                let i = (y * w + x) * 4
-                var cell = SIMD3<Float>(repeating: 0)
-                for c in 0..<3 {
-                    let d = density(buf[i + c], base: base[c])
-                    if d.isFinite { channels[c].append(d) }
-                    cell[c] = d
-                }
-                if buf[i + 3] > 0.99, cell.x.isFinite, cell.y.isFinite, cell.z.isFinite { cells.append(cell) }
-            }
-        }
-
+        let iw = w - 2 * inset, n = iw * (h - 2 * inset)
+        guard iw > 0, n > 16 else { return nil }
         var black = SIMD3<Float>(repeating: 0), white = SIMD3<Float>(repeating: 1)
+        var planes: [[Float]] = []                      // density per channel, row by row
         for c in 0..<3 {
-            var v = channels[c]
+            var d = [Float](repeating: 0, count: n)
+            buf.withUnsafeBufferPointer { src in
+                d.withUnsafeMutableBufferPointer { dst in
+                    let out = dst.baseAddress!, count = vDSP_Length(n)
+                    for row in 0..<(h - 2 * inset) {
+                        cblas_scopy(Int32(iw), src.baseAddress! + ((row + inset) * w + inset) * 4 + c, 4,
+                                    out + row * iw, 1)
+                    }
+                    // Same as `density(_:base:)`: −log10(max(v / base, minTransmittance)).
+                    var b = base[c], floor = minTransmittance, minus: Float = -1, len = Int32(n)
+                    vDSP_vsdiv(out, 1, &b, out, 1, count)
+                    vDSP_vthr(out, 1, &floor, out, 1, count)
+                    vvlog10f(out, out, &len)
+                    vDSP_vsmul(out, 1, &minus, out, 1, count)
+                }
+            }
+            // One broken pixel makes the sum non-finite; only then filter them out one by one.
+            var v = vDSP.sum(d).isFinite ? d : d.filter(\.isFinite)
             guard v.count > 16 else { return nil }
-            v.sort()
+            vDSP.sort(&v, sortOrder: .ascending)
             let lo = v[min(v.count - 1, Int(Float(v.count - 1) * lowFraction))]
             let hi = v[min(v.count - 1, Int(Float(v.count - 1) * highFraction))]
             black[c] = lo
             white[c] = max(hi, lo + 0.05)           // guard against flat frames
+            planes.append(d)
+        }
+
+        // An even sample of the cells is enough for the neutral axis.
+        var cells: [SIMD3<Float>] = []
+        cells.reserveCapacity(NeutralAxis.maxCells)
+        let step = max(1, (n + NeutralAxis.maxCells - 1) / NeutralAxis.maxCells)
+        for k in stride(from: 0, to: n, by: step) {
+            let i = ((k / iw + inset) * w + k % iw + inset) * 4
+            let cell = SIMD3(planes[0][k], planes[1][k], planes[2][k])
+            if buf[i + 3] > 0.99, cell.x.isFinite, cell.y.isFinite, cell.z.isFinite { cells.append(cell) }
         }
         return ((black, white), cells)
     }

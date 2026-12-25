@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import simd
 
@@ -55,8 +56,9 @@ struct NeutralAxis: Codable, Equatable {
     private static let bands = 16
     /// A cell this close to both lines (density) counts as grey when the result is judged.
     private static let tolerance: Float = 0.03
-    /// At most this many cells are used; more changes the lines by about 0.01 D or less.
-    private static let maxCells = 6_000
+    /// At most this many cells are measured (`Analyzer.densityMeasurement`); more changes the
+    /// lines by about 0.01 D or less.
+    static let maxCells = 6_000
 
     /// Find the neutral axis in a frame's density cells. `points` are its percentile points.
     ///
@@ -65,11 +67,9 @@ struct NeutralAxis: Codable, Equatable {
     /// weighted by its distance from BOTH lines together and the window narrows from 0.10 to
     /// 0.03 D. Of all results the one with the most grey, evenly over the bands, wins.
     /// Returns nil only if the frame has no usable density range.
-    static func fit(cells all: [SIMD3<Float>], points p: Points) -> NeutralAxis? {
+    static func fit(cells: [SIMD3<Float>], points p: Points) -> NeutralAxis? {
         let lo = p.black.y, hi = p.white.y
-        guard hi - lo > 0.1, all.count > 200 else { return nil }
-        let step = max(1, (all.count + maxCells - 1) / maxCells)
-        let cells = stride(from: 0, to: all.count, by: step).map { all[$0] }
+        guard hi - lo > 0.1, cells.count > 200 else { return nil }
 
         let toBand = Float(bands) / (hi - lo)
         let band = cells.map { min(max(Int(($0.y - lo) * toBand), 0), bands - 1) }
@@ -77,6 +77,7 @@ struct NeutralAxis: Codable, Equatable {
         for b in band { count[b] += 1 }
         let need = max(3, 0.002 * Float(cells.count))
         let bandWeight = count.map { 1 / max($0, 2 * need) }
+        let work = Workspace(cells: cells, band: band, bands: bands, weight: bandWeight)
 
         let s0 = SIMD2((p.white.x - p.black.x) / (hi - lo), (p.white.z - p.black.z) / (hi - lo))
         let o0 = SIMD2(p.black.x, p.black.z) - s0 * lo
@@ -84,9 +85,9 @@ struct NeutralAxis: Codable, Equatable {
         var best: (score: Float, axis: NeutralAxis)?
         for dr in [Float(-0.1), -0.05, 0, 0.05, 0.1] {
             for db in [Float(-0.2), -0.1, 0, 0.1, 0.2] {
-                guard let (s, o) = refine(cells, band, bandWeight, slope: s0, offset: o0 + SIMD2(dr, db))
+                guard let (s, o) = refine(work, slope: s0, offset: o0 + SIMD2(dr, db))
                 else { continue }
-                let (trust, grey) = judge(cells, band, count, need: need, slope: s, offset: o, points: p)
+                let (trust, grey) = judge(work, count, need: need, slope: s, offset: o, points: p)
                 let score = trust * grey
                 if best == nil || score > best!.score {
                     best = (score, NeutralAxis(red: DensityLine(slope: s.x, offset: o.x),
@@ -97,24 +98,56 @@ struct NeutralAxis: Codable, Equatable {
         return best?.axis
     }
 
+    /// The cells as one array per quantity, plus scratch space. The fit makes 200 passes over the
+    /// cells while a frame opens, so it uses Accelerate, which is as fast in a Debug build.
+    private final class Workspace {
+        let n: Int
+        /// Green density − 1 (centred: keeps Float sums accurate), red, blue, weight of the band.
+        let x: [Float], red: [Float], blue: [Float], weight: [Float]
+        /// Per band: 1 for its cells, else 0.
+        let masks: [[Float]]
+        var a: [Float], b: [Float], v: [Float], vx: [Float]
+
+        init(cells: [SIMD3<Float>], band: [Int], bands: Int, weight w: [Float]) {
+            n = cells.count
+            x = cells.map { $0.y - 1 }
+            red = cells.map(\.x)
+            blue = cells.map(\.z)
+            weight = band.map { w[$0] }
+            var m = [[Float]](repeating: [Float](repeating: 0, count: cells.count), count: bands)
+            for (i, b) in band.enumerated() { m[b][i] = 1 }
+            masks = m
+            a = [Float](repeating: 0, count: cells.count)
+            b = a; v = a; vx = a
+        }
+
+        /// a, b = red's and blue's distance from the lines.
+        func residuals(slope s: SIMD2<Float>, offset o: SIMD2<Float>) {
+            let c = -(s + o)                            // −(s·(x + 1) + o) = −s·x + c
+            vDSP.add(multiplication: (x, -s.x), c.x, result: &a)
+            vDSP.add(a, red, result: &a)
+            vDSP.add(multiplication: (x, -s.y), c.y, result: &b)
+            vDSP.add(b, blue, result: &b)
+        }
+    }
+
     /// Iteratively re-weighted least squares (Tukey biweight on the joint red/blue distance).
-    private static func refine(_ cells: [SIMD3<Float>], _ band: [Int], _ bandWeight: [Float],
-                               slope: SIMD2<Float>, offset: SIMD2<Float>) -> (SIMD2<Float>, SIMD2<Float>)? {
+    private static func refine(_ c: Workspace, slope: SIMD2<Float>,
+                               offset: SIMD2<Float>) -> (SIMD2<Float>, SIMD2<Float>)? {
         var s = slope, o = offset
         for window in [Float(0.10), 0.07, 0.05, 0.04, 0.03, 0.03, 0.03, 0.03] {
             let k = 1 / (2 * (1.5 * window) * (1.5 * window))
-            var w: Float = 0, wx: Float = 0, wxx: Float = 0
-            var wy = SIMD2<Float>(), wxy = SIMD2<Float>()
-            for i in cells.indices {
-                let x = cells[i].y - 1                      // centred: keeps Float sums accurate
-                let y = SIMD2(cells[i].x, cells[i].z)
-                let r = y - (s * cells[i].y + o)
-                let q = 1 - (r.x * r.x + r.y * r.y) * k
-                guard q > 0 else { continue }
-                let v = bandWeight[band[i]] * q * q
-                w += v; wx += v * x; wxx += v * x * x
-                wy += v * y; wxy += (v * x) * y
-            }
+            c.residuals(slope: s, offset: o)
+            // v = band weight · max(1 − k·(a² + b²), 0)²
+            vDSP.add(multiplication: (c.a, c.a), multiplication: (c.b, c.b), result: &c.v)
+            vDSP.add(multiplication: (c.v, -k), 1, result: &c.v)
+            vDSP.threshold(c.v, to: 0, with: .clampToThreshold, result: &c.v)
+            vDSP.square(c.v, result: &c.v)
+            vDSP.multiply(c.v, c.weight, result: &c.v)
+            vDSP.multiply(c.v, c.x, result: &c.vx)
+            let w = vDSP.sum(c.v), wx = vDSP.sum(c.vx), wxx = vDSP.dot(c.vx, c.x)
+            let wy = SIMD2(vDSP.dot(c.v, c.red), vDSP.dot(c.v, c.blue))
+            let wxy = SIMD2(vDSP.dot(c.vx, c.red), vDSP.dot(c.vx, c.blue))
             guard w > 1e-6 else { return nil }
             let mx = wx / w, my = wy / w
             let varX = wxx / w - mx * mx
@@ -129,21 +162,24 @@ struct NeutralAxis: Codable, Equatable {
     /// Trust = the weakest of: enough grey cells, spread over enough of the tonal range, slopes
     /// a colour negative can have, and points not far from the percentiles (a cap on the damage
     /// a wrong axis can do). Each fades in, so a small crop change can't flip the colour.
-    private static func judge(_ cells: [SIMD3<Float>], _ band: [Int], _ count: [Float], need: Float,
+    private static func judge(_ c: Workspace, _ count: [Float], need: Float,
                               slope s: SIMD2<Float>, offset o: SIMD2<Float>,
                               points p: Points) -> (trust: Float, grey: Float) {
-        var near = [Float](repeating: 0, count: bands)
-        for i in cells.indices {
-            let r = simd_abs(SIMD2(cells[i].x, cells[i].z) - (s * cells[i].y + o))
-            if r.max() < tolerance { near[band[i]] += 1 }
-        }
+        c.residuals(slope: s, offset: o)
+        // v = 1 where both distances are below the tolerance, else 0.
+        vDSP.absolute(c.a, result: &c.a)
+        vDSP.absolute(c.b, result: &c.b)
+        vDSP.maximum(c.a, c.b, result: &c.a)
+        vDSP.limit(c.a, limit: tolerance, withOutputConstant: -0.5, result: &c.v)
+        vDSP.add(0.5, c.v, result: &c.v)
+        let near = c.masks.map { vDSP.dot($0, c.v) }
         var share: Float = 0, cover: Float = 0, grey: Float = 0
         for b in 0..<bands {
             share += near[b]
             cover += min(near[b] / need, 1)
             grey += near[b] / max(count[b], need) / Float(bands)
         }
-        share /= Float(cells.count)
+        share /= Float(c.n)
         let atBlack = simd_abs(s * p.black.y + o - SIMD2(p.black.x, p.black.z))
         let atWhite = simd_abs(s * p.white.y + o - SIMD2(p.white.x, p.white.z))
         let reach = max(atBlack.max(), atWhite.max())
