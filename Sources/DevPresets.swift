@@ -58,7 +58,7 @@ extension AppModel {
     }
 
     func applyDevPreset(_ p: DevPreset, toAll: Bool) {
-        applySettings(p.file.recipe, options: p.file.options, toAll: toAll)
+        applySettings(p.file.recipe, options: p.file.options, toAll: toAll, isPreset: true)
     }
 
     func deleteDevPreset(_ p: DevPreset) {

@@ -358,3 +358,33 @@ Luminance-only unsharp mask on γ 2.2 values (even halos, unlike linear):
 | Colour mixer | HSV on γ 2.2 | per-band hue / sat / value, neutrals protected |
 | Vibrance / Saturation | OkLab | scale chroma, keep lightness |
 | Sharpen | luma on γ 2.2 | unsharp mask with soft threshold |
+
+---
+
+## Neutral points (added 2026-12-25)
+
+Greys lie close to straight lines in density space:
+
+    D_red  = a_r · D_green + b_r
+    D_blue = a_b · D_green + b_b
+
+`NeutralAxis.fit` finds both lines together on the ≤ 512 px density cells: re-weighted least squares
+(Tukey weights on the joint distance), 16 tonal bands of equal weight, 25 starts around the line
+through the percentile points. `trust` (0…1) is the weakest of: share of grey cells, tonal range
+they cover, plausible slopes (0.4…2.2), and distance of the new points from the percentiles.
+
+- **Neutral**: green keeps its 0.3 / 99.7 % points; red and blue are read off the lines there, blended
+  by `trust` with the fallback (the roll's axis, else the percentiles).
+- **Roll colour** (once re-analysed): the trust-weighted median of the frames' lines, moved along the
+  lines until no channel clips beyond the frame's own percentiles.
+- **Single frame**: default decode, no roll data. Without a base sample the clearest film in the crop
+  (99.9 %) stands in. The base cancels with automatic per-frame points: it shifts D, dBlack and dWhite
+  of a channel equally, and only (D − dBlack) / (dWhite − dBlack) is used.
+
+### Inversion space
+
+The steps T = raw / base, D = −log10 T and the per-channel curves run in `Inversion.space`: linear
+Rec. 2020 for new frames, linear sRGB for frames edited before 1.4 (sidecars without the key). The
+image is converted from linear sRGB by a 3 × 3 matrix before the inversion and back after it. In sRGB
+primaries a strong red spans few densities, so its curve is steep and it comes out too bright. Greys
+are identical in both. The roll analysis measures both spaces (`RollAnalysis.wide`).

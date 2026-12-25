@@ -176,6 +176,17 @@ enum Analyzer {
                               base: SIMD3<Float>,
                               lowFraction: Float = 0.003,
                               highFraction: Float = 0.997) -> (black: SIMD3<Float>, white: SIMD3<Float>)? {
+        densityMeasurement(image, base: base, lowFraction: lowFraction, highFraction: highFraction)?.points
+    }
+
+    /// The percentile points together with the density cells (≤ 512 px grid) they came from, for
+    /// the neutral-axis fit. The cells are averaged in linear light BEFORE the log, so noise in
+    /// the dim blue channel doesn't count as density.
+    static func densityMeasurement(_ image: CIImage,
+                                   base: SIMD3<Float>,
+                                   lowFraction: Float = 0.003,
+                                   highFraction: Float = 0.997)
+        -> (points: (black: SIMD3<Float>, white: SIMD3<Float>), cells: [SIMD3<Float>])? {
         let e = image.extent
         guard e.width >= 4, e.height >= 4 else { return nil }
 
@@ -198,13 +209,18 @@ enum Analyzer {
         let inset = 2
         var channels: [[Float]] = [[], [], []]
         for c in 0..<3 { channels[c].reserveCapacity(w * h) }
+        var cells: [SIMD3<Float>] = []
+        cells.reserveCapacity(w * h)
         for y in inset..<(h - inset) {
             for x in inset..<(w - inset) {
                 let i = (y * w + x) * 4
+                var cell = SIMD3<Float>(repeating: 0)
                 for c in 0..<3 {
                     let d = density(buf[i + c], base: base[c])
                     if d.isFinite { channels[c].append(d) }
+                    cell[c] = d
                 }
+                if buf[i + 3] > 0.99, cell.x.isFinite, cell.y.isFinite, cell.z.isFinite { cells.append(cell) }
             }
         }
 
@@ -218,7 +234,18 @@ enum Analyzer {
             black[c] = lo
             white[c] = max(hi, lo + 0.05)           // guard against flat frames
         }
-        return (black, white)
+        return ((black, white), cells)
+    }
+
+    /// Stand-in film base for a frame converted on its own: the clearest film inside the crop
+    /// (99.9 % of each channel). With automatic per-frame points the exact value doesn't matter:
+    /// changing the base shifts a channel's densities and both its points by the same amount.
+    static func clearestFilm(_ framed: CIImage) -> SIMD3<Float>? {
+        // Base 1 → density is just −log10(value), so the lowest density is the clearest film.
+        guard let m = densityMeasurement(framed, base: SIMD3(repeating: 1), lowFraction: 0.001)?.points else { return nil }
+        let v = SIMD3<Float>(powf(10, -m.black.x), powf(10, -m.black.y), powf(10, -m.black.z))
+        guard v.min() > 0, v.x.isFinite, v.y.isFinite, v.z.isFinite else { return nil }
+        return v
     }
 
     // MARK: - Density histograms (roll analysis)

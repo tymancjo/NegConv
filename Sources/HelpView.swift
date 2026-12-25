@@ -217,12 +217,14 @@ enum HelpContent {
         ]),
         HelpStep(title: "Sample the film base", body: [
             "**W**, then drag a box on clear rebate (not on sprocket holes) on one frame.",
-            "**Use for Whole Roll** — every frame without its own sample then uses it."
+            "**Use for Whole Roll** — every frame without its own sample then uses it.",
+            "Just one negative among other photos? Crop it and turn on **Single frame** in Inversion: it takes nothing from the roll and needs no base sample."
         ]),
         HelpStep(title: "Crop the rest and analyse the roll", body: [
             "Crop the other frames (paste the crop with **⇧⌘V** if the holder didn't move), then **Analyse Roll** in the Roll section (~2 s per frame). Exclude blank frames and test shots (**Exclude frame**, or right-click in the list).",
             "The roll points are the median of the frames' own points, so one or two badly exposed frames don't shift the roll. Frames whose density range is far off the roll's get a **Dense** (overexposed in camera) or **Thin** (underexposed) badge in the grid and the Roll section: they keep the roll colour but may want their own exposure or levels, and dense ones are worth re-scanning at +1.5 EV.",
-            "**Points** — **Roll colour** (default): the roll's colour balance, fitted to each frame's range so no channel clips; neighbouring frames match and a sunset stays a sunset. **Frame**: each frame's own percentiles. **Roll**: identical points for the whole roll. Editing a density slider switches to manual."
+            "**Points** — **Roll colour** (default): the colour balance of the roll's greys, fitted to each frame's range so no channel clips; neighbouring frames match and a sunset stays a sunset. **Neutral**: finds the greys in this frame and makes them neutral from shadows to highlights; with little grey it uses the roll's balance. **Frame**: each frame's own percentiles. **Roll**: identical points for the whole roll. Editing a density slider switches to manual.",
+            "**Colour space** — new frames are inverted in **Rec. 2020**, which keeps strong reds calm. Frames edited in earlier versions stay on **sRGB (old)** and keep their look; switch them if you like. Exports don't change: JPEG is sRGB, TIFF is Adobe RGB."
         ]),
         HelpStep(title: "Exposure & white balance", body: [
             "**⇧W** and click something neutral, then set Exposure. **Highlights / Shadows** darken or brighten only the bright / dark areas (up to ±1.5 EV). They work locally, on an edge-aware brightness map, so a sky gets darker while its clouds keep their detail, without halos around buildings."

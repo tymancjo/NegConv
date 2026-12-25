@@ -307,7 +307,9 @@ struct RawDecodeSection: View {
             }
         } footer: {
             if expanded {
-                Text("Linear decode, no tone curve, sharpening or noise reduction. Keep it fixed for the roll. Neutralise Base first: a grey base at decode keeps the blue channel clean.")
+                Text(model.recipe.inversion.standalone
+                     ? "This is a Single frame: it uses a fixed decode (5500 K) and ignores these roll settings."
+                     : "Linear decode, no tone curve, sharpening or noise reduction. Keep it fixed for the roll. Neutralise Base first: a grey base at decode keeps the blue channel clean.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -715,6 +717,9 @@ struct InversionSection: View {
         let inv = model.recipe.inversion
 
         Section {
+            Toggle("Single frame", isOn: Binding(get: { inv.standalone }, set: { model.setStandalone($0) }))
+                .disabled(model.selection == nil)
+                .help("Convert this frame on its own: no roll base, roll analysis or roll decode settings. No base sample needed; crop out the rebate first.")
             HStack {
                 Toggle(isOn: Binding(get: { model.tool == .sampleBase },
                                      set: { model.tool = $0 ? .sampleBase : .none })) {
@@ -738,12 +743,12 @@ struct InversionSection: View {
                 HStack {
                     Text(baseSource).font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    if inv.baseRect != nil, !model.isRollBaseFrame {
+                    if inv.baseRect != nil, !model.isRollBaseFrame, !inv.standalone {
                         Button("Use for Whole Roll") { model.useBaseForRoll() }
                             .help("Frames without their own base sample use this one")
                     }
                     if inv.baseRect != nil {
-                        if model.rollBase != nil && !model.isRollBaseFrame {
+                        if model.rollBase != nil && !model.isRollBaseFrame && !inv.standalone {
                             Button("Use Roll Base") { model.clearBase() }
                                 .help("Drop this frame's own sample and use the roll base")
                         } else {
@@ -754,9 +759,15 @@ struct InversionSection: View {
                 ValueSlider(title: "Range", value: $model.recipe.inversion.range,
                             range: 1.0...3.0, format: "%.2f D", defaultValue: 2)
 
-                Picker("Points", selection: Binding(get: { inv.pointSource },
+                Picker("Colour space", selection: Binding(get: { inv.space },
+                                                          set: { model.setInversionSpace($0) })) {
+                    ForEach(InversionSpace.allCases.reversed()) { Text($0.label).tag($0) }
+                }
+                .help("Primaries the negative is inverted in. Rec. 2020 keeps strong reds calm. sRGB is how NegConv worked before; frames edited then stay on it. Exports are not affected: JPEG is always sRGB, TIFF Adobe RGB.")
+
+                Picker("Points", selection: Binding(get: { inv.effectiveSource },
                                                     set: { model.setPointSource($0) })) {
-                    ForEach(PointSource.allCases) { Text($0.label).tag($0) }
+                    ForEach(inv.standalone ? [.frame, .neutral] : PointSource.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .help("Where the automatic black/white points come from")
@@ -774,7 +785,7 @@ struct InversionSection: View {
                 ForEach(0..<3, id: \.self) { c in
                     channelPoints(c)
                 }
-            } else if inv.baseRect != nil || model.rollBase != nil {
+            } else if inv.standalone || inv.baseRect != nil || model.rollBase != nil {
                 Text("Measuring…").foregroundStyle(.secondary)
             } else {
                 Text("Not sampled").foregroundStyle(.secondary)
@@ -782,7 +793,7 @@ struct InversionSection: View {
         } header: {
             InspectorHeader("Inversion")
         } footer: {
-            Text("Points — Frame: this frame's 0.3 % / 99.7 % densities (kept within ±0.6 D of the roll's once the roll is analysed). Roll: the whole roll's. Roll colour: colour balance from the roll, fitted to the frame's range so no channel clips — neighbouring frames match. Editing a density slider switches to manual.")
+            Text("Points — Frame: this frame's 0.3 % / 99.7 % densities (kept within ±0.6 D of the roll's once the roll is analysed). Neutral: finds the greys in this frame and makes them neutral from shadows to highlights. Roll: the whole roll's. Roll colour: colour balance from the roll's greys, fitted to the frame's range so no channel clips — neighbouring frames match. Editing a density slider switches to manual.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -790,6 +801,7 @@ struct InversionSection: View {
 
     private var baseSource: String {
         let inv = model.recipe.inversion
+        if inv.standalone { return inv.baseRect == nil ? "Clearest film in the crop" : "This frame" }
         if inv.baseRect == nil, let rb = model.rollBase {
             return "Roll base · from \((rb.frame as NSString).deletingPathExtension)"
         }
@@ -798,13 +810,20 @@ struct InversionSection: View {
 
     private func pointsStatus(_ inv: Inversion) -> String {
         guard inv.autoPoints else { return "Manual" }
+        if inv.effectiveSource == .neutral {
+            guard let t = model.selection.flatMap({ model.neutralTrust[$0] }), t < 0.5 else { return "Auto · neutral" }
+            return !inv.standalone && model.rollAnalysis(for: model.recipe)?.neutral != nil
+                ? "Auto · little grey, using roll" : "Auto · little grey, using frame"
+        }
+        let roll = model.rollAnalysis(for: model.recipe)
         if inv.pointSource != .frame {
+            if roll == nil, model.rollAnalysis != nil { return "Auto · re-analyse the roll, using frame" }
             switch model.rollAnalysisState {
             case .none: return "Auto · roll not analysed, using frame"
             case .stale: return "Auto · roll analysis out of date"
             case .current: break
             }
-        } else if model.rollAnalysisState == .current, let roll = model.rollAnalysis,
+        } else if model.rollAnalysisState == .current, let roll,
                   PointResolver.isAtLimit((inv.dBlack, inv.dWhite), roll: roll) {
             return "Auto · limited to roll ±\(String(format: "%.1f", PointResolver.frameDeviationLimit)) D"
         }
@@ -895,9 +914,16 @@ struct RollSection: View {
             }
 
             if let a = model.rollAnalysis {
-                LabeledContent("Roll black D", value: rgb(a.dBlack)).monospacedDigit()
-                LabeledContent("Roll white D", value: rgb(a.dWhite)).monospacedDigit()
+                let shown = a.inSpace(model.recipe.inversion.space) ?? a
+                LabeledContent("Roll black D", value: rgb(shown.dBlack)).monospacedDigit()
+                LabeledContent("Roll white D", value: rgb(shown.dWhite)).monospacedDigit()
                 let flagged = a.flagged
+                if a.neutral == nil || a.wide?.neutral == nil {
+                    Text(a.wide == nil
+                         ? "Re-analyse to base Roll colour on the roll's greys. This changes frames with automatic Roll colour points."
+                         : "Too little grey in this roll: Roll colour uses the median of the frames' points.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if a.framePoints == nil {
                     Text("Re-analyse to check frames for over- and underexposure.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -926,7 +952,7 @@ struct RollSection: View {
         } header: {
             InspectorHeader("Roll")
         } footer: {
-            Text("Measures every cropped frame and takes the median of their points (black: lower quartile), so a few badly exposed frames can't shift the roll. Frames far off the roll get a Dense / Thin flag. Uncropped frames are skipped: rebate and holder would distort it.")
+            Text("Measures every cropped frame and takes the median of their points (black: lower quartile), so a few badly exposed frames can't shift the roll. Roll colour takes its balance from the grey areas found across the frames. Frames far off the roll get a Dense / Thin flag. Uncropped frames are skipped: rebate and holder would distort it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

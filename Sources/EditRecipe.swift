@@ -26,7 +26,8 @@ struct DecodeSettings: Codable, Equatable {
     /// positive (digital) frames use their own white balance — as shot unless the user set a
     /// Kelvin value — and no decode exposure (brightness is the tone stage's job).
     func forFrame(_ r: EditRecipe) -> DecodeSettings {
-        guard r.isPositive else { return self }
+        // A Single frame ignores the roll's settings and always uses the same fixed decode.
+        guard r.isPositive else { return r.inversion.standalone ? DecodeSettings() : self }
         let nr = r.denoise.sanitized
         if let wb = r.rawWhiteBalance {
             return DecodeSettings(temperature: wb.temperature, tint: wb.tint, exposureEV: 0, asShot: false,
@@ -196,23 +197,75 @@ struct Inversion: Codable, Equatable {
     /// Where automatic points come from (ignored while `autoPoints` is false = manual).
     /// New frames default to roll colour; sidecars written before roll analysis load as `.frame`.
     var pointSource: PointSource = .rollColor
+    /// "Single frame": converted on its own. Nothing comes from the roll: fixed default decode,
+    /// no roll base, no roll analysis, and the frame is left out of the analysis. Without a base
+    /// sample the clearest film inside the crop stands in (`Analyzer.clearestFilm`).
+    var standalone = false
+    /// Primaries of the inversion. `dBlack` and `dWhite` are densities in this space; `base` is
+    /// always stored in linear sRGB.
+    var space: InversionSpace = .rec2020
+
+    /// The source actually used: a Single frame can't use the roll sources.
+    var effectiveSource: PointSource {
+        standalone && (pointSource == .roll || pointSource == .rollColor) ? .neutral : pointSource
+    }
 
     var isReady: Bool { base != nil }
+}
+
+/// Primaries the density inversion runs in. The pipeline before and after stays linear sRGB; only
+/// base division, density and the per-channel curves happen in this space.
+///
+/// Why it matters: in narrow sRGB primaries a saturated red lands far outside the greys' range,
+/// red's density span is small and its curve steep, so strong reds come out much too bright.
+/// Wide Rec. 2020 primaries keep the three channels closer together. Greys are the same in both
+/// (both D65, matrix rows sum to 1).
+enum InversionSpace: String, Codable, CaseIterable, Identifiable {
+    /// NegConv up to 1.3. Sidecars without this key load as sRGB, so edited frames keep their look.
+    case srgb
+    case rec2020
+
+    var id: Self { self }
+    var label: String { self == .srgb ? "sRGB (old)" : "Rec. 2020" }
+
+    /// Linear sRGB → this space, as rows (nil = identity).
+    var fromSRGB: [SIMD3<Float>]? {
+        self == .srgb ? nil : [SIMD3(0.627403896, 0.329283038, 0.043313066),
+                               SIMD3(0.069097289, 0.919540395, 0.011362316),
+                               SIMD3(0.016391439, 0.088013308, 0.895595253)]
+    }
+
+    /// This space → linear sRGB, as rows (nil = identity).
+    var toSRGB: [SIMD3<Float>]? {
+        self == .srgb ? nil : [SIMD3(1.660491002, -0.587641139, -0.072849863),
+                               SIMD3(-0.124550475, 1.132899897, -0.008349422),
+                               SIMD3(-0.018150763, -0.100578898, 1.118729661)]
+    }
+
+    /// A linear sRGB colour (e.g. the film base) in this space.
+    func convert(_ v: SIMD3<Float>) -> SIMD3<Float> {
+        guard let m = fromSRGB else { return v }
+        return SIMD3(simd_dot(m[0], v), simd_dot(m[1], v), simd_dot(m[2], v))
+    }
 }
 
 /// Source of the automatic black/white density points.
 enum PointSource: String, Codable, CaseIterable, Identifiable {
     /// This frame's own 0.3 % / 99.7 % percentiles (content decides the colour balance).
     case frame
+    /// Percentiles corrected so that this frame's grey content is neutral from shadows to
+    /// highlights (see `NeutralAxis`). With little grey: the roll's axis, else the percentiles.
+    case neutral
     /// The roll's points (median of the frames' points): identical inversion for every frame.
     case roll
-    /// Colour balance from the roll, density level (mean over channels) from the frame.
+    /// Colour balance from the roll (its neutral axis, once analysed), density level from the frame.
     case rollColor
 
     var id: Self { self }
     var label: String {
         switch self {
         case .frame: "Frame"
+        case .neutral: "Neutral"
         case .roll: "Roll"
         case .rollColor: "Roll colour"
         }
@@ -497,7 +550,9 @@ extension Inversion {
                   dWhite: c.value(.dWhite, d.dWhite),
                   range: c.value(.range, d.range),
                   autoPoints: c.value(.autoPoints, d.autoPoints),
-                  pointSource: c.value(.pointSource, PointSource.frame))   // pre-roll sidecars
+                  pointSource: c.value(.pointSource, PointSource.frame),   // pre-roll sidecars
+                  standalone: c.value(.standalone, d.standalone),
+                  space: c.value(.space, InversionSpace.srgb))              // before 1.4
     }
 }
 

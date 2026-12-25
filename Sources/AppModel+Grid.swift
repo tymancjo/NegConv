@@ -9,15 +9,15 @@ extension AppModel {
     /// What a frame's thumbnail should show: an edited frame (one that would export) as a small
     /// positive through the real pipeline, everything else as the camera's embedded negative.
     func thumbnailSource(for url: URL) -> ThumbnailSource {
-        guard let r = recipes[url], r.isPositive || r.inversion.baseRect != nil || rollBaseRGB != nil else {
+        guard let r = recipes[url], hasBase(r) else {
             return .embedded
         }
         return .positive(ThumbnailPositiveInputs(
             name: url.lastPathComponent,
             recipe: r.rendering,
             decode: rollDecode.forFrame(r),
-            rollBase: r.inversion.baseRect == nil ? rollBaseRGB : nil,
-            analysis: r.inversion.pointSource == .frame ? nil : rollAnalysis))
+            rollBase: rollBaseRGB(for: r),
+            analysis: r.inversion.pointSource == .frame ? nil : rollAnalysis(for: r)))
     }
 
     /// Refresh the thumbnails of `urls` after a short pause, so slider drags coalesce.
@@ -99,7 +99,7 @@ extension AppModel {
     var editedCount: Int {
         files.filter { u in
             guard let r = recipes[u] else { return false }
-            return r.isPositive || r.inversion.baseRect != nil || rollBaseRGB != nil
+            return hasBase(r)
         }.count
     }
 }

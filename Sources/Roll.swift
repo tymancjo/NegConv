@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Foundation
 import simd
 
@@ -64,6 +65,30 @@ struct RollAnalysis: Codable, Equatable {
     var date: Date
     /// Each analysed frame's own points (nil in analyses saved before 1.3).
     var framePoints: [String: FramePoints]?
+    /// Where the roll's greys lie in density space; Roll colour takes its balance from it. nil in
+    /// analyses saved before 1.4 (they keep the old median method until re-analysed) and when too
+    /// few frames contain grey.
+    var neutral: NeutralAxis?
+    /// The same measurements in Rec. 2020 primaries, for frames inverted there. The fields above
+    /// are in sRGB. nil in analyses saved before 1.4.
+    var wide: Wide?
+
+    struct Wide: Codable, Equatable {
+        var dBlack: SIMD3<Float>
+        var dWhite: SIMD3<Float>
+        var neutral: NeutralAxis?
+    }
+
+    /// The analysis with its densities in `space`; nil if it wasn't measured there.
+    func inSpace(_ space: InversionSpace) -> RollAnalysis? {
+        guard space == .rec2020 else { return self }
+        guard let wide else { return nil }
+        var a = self
+        a.dBlack = wide.dBlack
+        a.dWhite = wide.dWhite
+        a.neutral = wide.neutral
+        return a
+    }
 
     /// White more than this above the roll's in any channel → dense.
     static let denseWhiteMargin: Float = 0.25
@@ -265,12 +290,14 @@ enum PointResolver {
         guard let roll else { return rawFrame }
         let frame = rawFrame.map { limited($0, roll: roll) }
         switch source {
-        case .frame:
+        case .frame, .neutral:                  // neutral: see `automatic`
             return frame
         case .roll:
             return (roll.dBlack, roll.dWhite)
         case .rollColor:
             guard let frame else { return nil }
+            // Analysed since 1.4: the balance comes from the roll's greys.
+            if let axis = roll.neutral { return axis.points(enclosing: frame) }
             func mean(_ v: SIMD3<Float>) -> Float { (v.x + v.y + v.z) / 3 }
             let cBlack = roll.dBlack - SIMD3<Float>(repeating: mean(roll.dBlack))
             let cWhite = roll.dWhite - SIMD3<Float>(repeating: mean(roll.dWhite))
@@ -279,6 +306,30 @@ enum PointResolver {
             white = simd_max(white, black + 0.05)
             return (black, white)
         }
+    }
+
+    /// Automatic points for a frame. The ONE place where preview, reference, thumbnails and
+    /// export get them, so they all agree. `framed` (the cropped negative) and `base` are linear
+    /// sRGB; `roll` must be in the frame's inversion space (`RollAnalysis.inSpace`).
+    /// `neutralTrust` is how much grey the frame itself had (nil unless the source is Neutral).
+    static func automatic(_ inv: Inversion, framed sRGB: CIImage, base sRGBBase: SIMD3<Float>,
+                          roll: RollAnalysis?) -> (points: Points, neutralTrust: Float?)? {
+        let framed = Pipeline.matrix(sRGB, inv.space.fromSRGB), base = inv.space.convert(sRGBBase)
+        let roll = inv.standalone ? nil : roll
+        let source = inv.effectiveSource
+        guard source == .neutral else {
+            let frame = needsFramePoints(source, roll: roll) ? Analyzer.densityPoints(framed, base: base) : nil
+            return resolve(source, frame: frame, roll: roll).map { ($0, nil) }
+        }
+        guard let m = Analyzer.densityMeasurement(framed, base: base) else { return nil }
+        let own = roll.map { limited(m.points, roll: $0) } ?? m.points
+        // What to use where the frame has too little grey of its own.
+        let fallback = roll?.neutral?.points(enclosing: own) ?? own
+        guard let axis = NeutralAxis.fit(cells: m.cells, points: own) else { return (fallback, 0) }
+        let p = axis.points(atGreenOf: own), t = axis.trust
+        let black = fallback.black + (p.black - fallback.black) * t
+        let white = simd_max(fallback.white + (p.white - fallback.white) * t, black + 0.05)
+        return ((black, white), t)
     }
 }
 

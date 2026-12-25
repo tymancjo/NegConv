@@ -65,17 +65,21 @@ enum Exporter {
             let px = CGRect(x: r.minX * e.width, y: r.minY * e.height,
                             width: r.width * e.width, height: r.height * e.height)
             recipe.inversion.base = Analyzer.average(linear, in: px) ?? recipe.inversion.base
+        } else if recipe.inversion.standalone {
+            // Single frame without a base sample: keep the stand-in base the preview measured.
+            recipe.inversion.base = recipe.inversion.base ?? Analyzer.clearestFilm(Pipeline.framed(linear, recipe))
         } else if let rb = job.rollBase {
             recipe.inversion.base = rb
         }
         // Auto points: frame mode keeps the points seen in the preview (measured here only if the
-        // frame was never opened); roll modes are always resolved here, so frames that were never
+        // frame was never opened), and so does a Single frame; roll modes and Neutral (it may fall
+        // back on the roll) are always resolved here, so frames that were never
         // opened after an analysis are still right.
         let inv = recipe.inversion
-        if !recipe.isPositive, let base = inv.base, inv.autoPoints, neverMeasured || (inv.pointSource != .frame && job.rollAnalysis != nil) {
-            let framePts = PointResolver.needsFramePoints(inv.pointSource, roll: job.rollAnalysis)
-                ? Analyzer.densityPoints(Pipeline.framed(linear, recipe), base: base) : nil
-            if let pts = PointResolver.resolve(inv.pointSource, frame: framePts, roll: job.rollAnalysis) {
+        if !recipe.isPositive, let base = inv.base, inv.autoPoints,
+           neverMeasured || (!inv.standalone && inv.pointSource != .frame && job.rollAnalysis != nil) {
+            if let pts = PointResolver.automatic(inv, framed: Pipeline.framed(linear, recipe), base: base,
+                                                 roll: job.rollAnalysis)?.points {
                 recipe.inversion.dBlack = pts.black
                 recipe.inversion.dWhite = pts.white
             }

@@ -112,18 +112,30 @@ enum Pipeline {
     // MARK: Inversion
 
     /// Film-base division + density inversion. Returns the input unchanged until a base exists.
+    /// Input and output are linear sRGB; the inversion itself runs in `inv.space`.
     static func inverted(_ image: CIImage, _ inv: Inversion) -> CIImage {
-        guard let base = inv.base else { return image }
+        guard let sRGBBase = inv.base else { return image }
+        let base = inv.space.convert(sRGBBase)
+        let negative = matrix(image, inv.space.fromSRGB)
         let span = simd_max(inv.dWhite - inv.dBlack, SIMD3<Float>(repeating: 0.05))
         let slope = SIMD3<Float>(repeating: inv.range) / span
         let lbp = powf(10, -inv.range)
-        return Kernels.invert.apply(extent: image.extent, arguments: [
-            image,
+        guard let positive = Kernels.invert.apply(extent: image.extent, arguments: [
+            negative,
             CIVector(x: CGFloat(base.x), y: CGFloat(base.y), z: CGFloat(base.z)),
             CIVector(x: CGFloat(inv.dWhite.x), y: CGFloat(inv.dWhite.y), z: CGFloat(inv.dWhite.z)),
             CIVector(x: CGFloat(slope.x), y: CGFloat(slope.y), z: CGFloat(slope.z)),
             NSNumber(value: lbp)
-        ]) ?? image
+        ]) else { return image }
+        return matrix(positive, inv.space.toSRGB)
+    }
+
+    /// 3 × 3 colour matrix on linear values, unclamped (nil = unchanged).
+    static func matrix(_ image: CIImage, _ rows: [SIMD3<Float>]?) -> CIImage {
+        guard let rows else { return image }
+        func v(_ r: SIMD3<Float>) -> CIVector { CIVector(x: CGFloat(r.x), y: CGFloat(r.y), z: CGFloat(r.z), w: 0) }
+        return image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": v(rows[0]), "inputGVector": v(rows[1]), "inputBVector": v(rows[2])])
     }
 
     /// The positive before tone: the inversion for a negative, the decode itself for a

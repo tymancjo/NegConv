@@ -58,13 +58,16 @@ final class AppModel {
     private(set) var rollExcluded: Set<String> = [] { didSet { if oldValue != rollExcluded { saveRoll() } } }
     private(set) var rollAnalysis: RollAnalysis? { didSet { if oldValue != rollAnalysis { saveRoll(); scheduleThumbnails(Set(files)) } } }
 
+    /// How much usable grey each frame had when last measured with Neutral points, 0…1.
+    private(set) var neutralTrust: [URL: Float] = [:]
+
     private(set) var isAnalysing = false
     private(set) var analysisProgress: Double = 0
 
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
     @ObservationIgnored private var rollBaseTask: Task<Void, Never>?
     /// Per-frame density histograms of the last analysis, keyed by file name (memory only).
-    @ObservationIgnored private var histogramCache: [String: (fingerprint: String, hist: DensityHistogram)] = [:]
+    @ObservationIgnored private var histogramCache: [String: (fingerprint: String, m: FrameMeasurement)] = [:]
 
     /// Per-frame edits. Autosaved (debounced) to `<name>.<ext>.negconv.json` next to each RAW file.
     private(set) var recipes: [URL: EditRecipe] = [:] {
@@ -207,7 +210,7 @@ final class AppModel {
 
     private func canExport(_ url: URL) -> Bool {
         guard let r = recipes[url] else { return false }
-        return r.isPositive || r.inversion.baseRect != nil || rollBaseRGB != nil
+        return hasBase(r)
     }
 
     func exportCurrentFrame() {
@@ -239,8 +242,8 @@ final class AppModel {
             guard canExport(u), let r = recipes[u] else { return nil }
             let name = u.deletingPathExtension().lastPathComponent
             return Exporter.Job(source: u, recipe: r, decode: rollDecode.forFrame(r),
-                                rollBase: r.inversion.baseRect == nil ? rollBaseRGB : nil,
-                                rollAnalysis: rollAnalysis,
+                                rollBase: rollBaseRGB(for: r),
+                                rollAnalysis: rollAnalysis(for: r),
                                 destination: outDir.appendingPathComponent(name)
                                     .appendingPathExtension(exportSettings.format.fileExtension),
                                 settings: exportSettings,
@@ -780,9 +783,16 @@ final class AppModel {
     }
 
     /// Paste `src` (clipboard or a development preset) into the selected frame or the whole roll.
-    func applySettings(_ src: EditRecipe, options: PasteOptions, toAll: Bool) {
+    func applySettings(_ src: EditRecipe, options: PasteOptions, toAll: Bool, isPreset: Bool = false) {
         let targets = toAll ? files : (selection.map { [$0] } ?? [])
-        for url in targets { recipes[url] = pasted(src, into: recipes[url] ?? EditRecipe(), options: options) }
+        for url in targets {
+            let target = recipes[url] ?? EditRecipe()
+            var src = src
+            // A preset with automatic points keeps the frame's inversion space, so presets saved
+            // before 1.4 don't switch new frames back to sRGB. (Manual points need their space.)
+            if isPreset, src.inversion.autoPoints { src.inversion.space = target.inversion.space }
+            recipes[url] = pasted(src, into: target, options: options)
+        }
         refreshInversion()          // current frame now; others re-measure when opened
     }
 
@@ -804,6 +814,11 @@ final class AppModel {
             r.inversion.range = s.inversion.range
             r.inversion.autoPoints = s.inversion.autoPoints
             r.inversion.pointSource = s.inversion.pointSource
+            r.inversion.space = s.inversion.space
+            if r.inversion.standalone != s.inversion.standalone {
+                r.inversion.standalone = s.inversion.standalone
+                r.inversion.base = nil                 // other decode, other base: measure again
+            }
             if !s.inversion.autoPoints {
                 r.inversion.dBlack = s.inversion.dBlack
                 r.inversion.dWhite = s.inversion.dWhite
@@ -1282,14 +1297,20 @@ final class AppModel {
                 return
             }
             base = measured
-            // The roll base's own frame keeps the roll base current for free.
-            if var rb = rollBase, rb.frame == name, rb.rect == srcRect,
+            // The roll base's own frame keeps the roll base current for free (not a Single frame:
+            // its decode isn't the roll's).
+            if !r.inversion.standalone, var rb = rollBase, rb.frame == name, rb.rect == srcRect,
                rb.rgb != measured || rb.decode != rollDecode {
                 rb.rgb = measured
                 rb.decode = rollDecode
                 rollBaseTask?.cancel()
                 rollBase = rb
             }
+        } else if r.inversion.standalone {
+            // Manual points belong to the stand-in base they were set with: keep it.
+            let kept = r.inversion.autoPoints ? nil : r.inversion.base
+            guard let b = kept ?? Analyzer.clearestFilm(Pipeline.framed(decode.image, r)) else { return }
+            base = b
         } else if let rb = rollBaseRGB {
             base = rb
         } else {
@@ -1302,17 +1323,36 @@ final class AppModel {
         }
         r.inversion.base = base
 
-        if r.inversion.autoPoints {
-            let source = r.inversion.pointSource
-            let framePoints = PointResolver.needsFramePoints(source, roll: rollAnalysis)
-                ? Analyzer.densityPoints(Pipeline.framed(decode.image, r), base: base) : nil
-            if let pts = PointResolver.resolve(source, frame: framePoints, roll: rollAnalysis) {
-                r.inversion.dBlack = pts.black
-                r.inversion.dWhite = pts.white
-            }
+        if r.inversion.autoPoints,
+           let auto = PointResolver.automatic(r.inversion, framed: Pipeline.framed(decode.image, r),
+                                              base: base, roll: rollAnalysis(for: r)) {
+            r.inversion.dBlack = auto.points.black
+            r.inversion.dWhite = auto.points.white
+            if neutralTrust[url] != auto.neutralTrust { neutralTrust[url] = auto.neutralTrust }
         }
         if recipes[url] != r { recipes[url] = r }
         errorMessage = nil
+    }
+
+    /// Switch the primaries the selected frame is inverted in. Densities mean something else in
+    /// the other space, so manual points go back to automatic.
+    func setInversionSpace(_ space: InversionSpace) {
+        guard selection != nil, recipe.inversion.space != space else { return }
+        recipe.inversion.space = space
+        recipe.inversion.autoPoints = true
+        refreshInversion()
+    }
+
+    /// Convert this frame on its own (nothing from the roll), or hand it back to the roll.
+    func setStandalone(_ on: Bool) {
+        guard selection != nil, recipe.inversion.standalone != on else { return }
+        var r = recipe
+        r.inversion.standalone = on
+        r.inversion.pointSource = on ? .neutral : .rollColor
+        r.inversion.autoPoints = true
+        r.inversion.base = nil
+        recipe = r                       // re-decodes if the roll's decode isn't the default one
+        refreshInversion()
     }
 
     // MARK: - Positive (digital photo) mode
@@ -1383,15 +1423,30 @@ final class AppModel {
         return b.rgb
     }
 
+    /// The roll base for a frame that needs it: no sample of its own and not a Single frame.
+    func rollBaseRGB(for r: EditRecipe) -> SIMD3<Float>? {
+        r.inversion.baseRect == nil && !r.inversion.standalone ? rollBaseRGB : nil
+    }
+
+    /// The roll analysis a frame may use, in its inversion space.
+    func rollAnalysis(for r: EditRecipe) -> RollAnalysis? {
+        r.inversion.standalone ? nil : rollAnalysis?.inSpace(r.inversion.space)
+    }
+
+    /// Can this frame be turned into a positive (shown as one, exported)?
+    func hasBase(_ r: EditRecipe) -> Bool {
+        r.isPositive || r.inversion.standalone || r.inversion.baseRect != nil || rollBaseRGB != nil
+    }
+
     /// The selected frame's base becomes the roll base.
     func useBaseForRoll() {
-        guard let url = selection, let rect = recipe.inversion.baseRect,
+        guard let url = selection, !recipe.inversion.standalone, let rect = recipe.inversion.baseRect,
               let rgb = recipe.inversion.base else { return }
         rollBase = RollBase(frame: url.lastPathComponent, rect: rect, rgb: rgb, decode: rollDecode)
     }
 
     var isRollBaseFrame: Bool {
-        guard let url = selection, let rb = rollBase else { return false }
+        guard let url = selection, let rb = rollBase, !recipe.inversion.standalone else { return false }
         return rb.frame == url.lastPathComponent && rb.rect == recipe.inversion.baseRect
     }
 
@@ -1452,8 +1507,10 @@ final class AppModel {
         for url in files {
             let name = url.lastPathComponent
             guard !rollExcluded.contains(name) else { continue }
+            if let r = recipes[url], !r.isPositive, r.inversion.standalone { continue }
             guard let r = recipes[url], r.geometry.crop != Geometry().crop else { uncropped += 1; continue }
             guard !r.isPositive else { continue }        // digital frames aren't film
+            guard !r.inversion.standalone else { continue }   // Single frame: on its own
             guard r.inversion.baseRect != nil || rb != nil else { noBase += 1; continue }
             out.append(AnalysisCandidate(url: url, name: name, recipe: r,
                                          fingerprint: Fingerprint.frame(r, decode: rollDecode, rollBase: rb)))
@@ -1486,21 +1543,27 @@ final class AppModel {
             defer { isAnalysing = false }
             var points: [String: FramePoints] = [:]
             var used: [String: String] = [:]
+            var axes: [NeutralAxis] = [], wideAxes: [NeutralAxis] = []
+            var widePoints: [FramePoints] = []
+            func add(_ m: FrameMeasurement, _ c: AnalysisCandidate) {
+                let p = m.hist.points()
+                points[c.name] = FramePoints(black: p.black, white: p.white)
+                widePoints.append(m.widePoints)
+                if let a = m.axis { axes.append(a) }
+                if let a = m.wideAxis { wideAxes.append(a) }
+                used[c.name] = c.fingerprint
+            }
             for (i, c) in cands.enumerated() {
                 guard !Task.isCancelled else { return }
                 if let cached = histogramCache[c.name], cached.fingerprint == c.fingerprint {
-                    let p = cached.hist.points()
-                    points[c.name] = FramePoints(black: p.black, white: p.white)
-                    used[c.name] = c.fingerprint
+                    add(cached.m, c)
                 } else {
-                    let h = await Task.detached(priority: .userInitiated) {
+                    let measured = await Task.detached(priority: .userInitiated) {
                         Self.measureFrame(url: c.url, recipe: c.recipe, decode: decode, rollBase: rollRGB)
                     }.value
-                    if let h {
-                        histogramCache[c.name] = (c.fingerprint, h)
-                        let p = h.points()
-                        points[c.name] = FramePoints(black: p.black, white: p.white)
-                        used[c.name] = c.fingerprint
+                    if let measured {
+                        histogramCache[c.name] = (c.fingerprint, measured)
+                        add(measured, c)
                     }
                 }
                 analysisProgress = Double(i + 1) / Double(cands.count)
@@ -1513,7 +1576,15 @@ final class AppModel {
                 return
             }
             rollAnalysis = RollAnalysis(dBlack: pts.black, dWhite: pts.white, frames: used, date: Date(),
-                                        framePoints: points)
+                                        framePoints: points,
+                                        neutral: NeutralAxis.combine(axes, frameCount: points.count,
+                                                                     black: pts.black.y, white: pts.white.y),
+                                        wide: RollAnalysis.combine(widePoints).map { w in
+                                            RollAnalysis.Wide(
+                                                dBlack: w.black, dWhite: w.white,
+                                                neutral: NeutralAxis.combine(wideAxes, frameCount: widePoints.count,
+                                                                             black: w.black.y, white: w.white.y))
+                                        })
             refreshInversion()
         }
     }
@@ -1524,9 +1595,17 @@ final class AppModel {
         isAnalysing = false
     }
 
-    /// Small decode → base (own sample or roll base) → framed density histogram.
+    /// What the roll analysis measures on one frame, in both inversion spaces.
+    struct FrameMeasurement {
+        var hist: DensityHistogram          // sRGB
+        var axis: NeutralAxis?              // sRGB
+        var widePoints: FramePoints         // Rec. 2020
+        var wideAxis: NeutralAxis?          // Rec. 2020
+    }
+
+    /// Small decode → base (own sample or roll base) → framed densities and neutral axes.
     nonisolated private static func measureFrame(url: URL, recipe: EditRecipe, decode: DecodeSettings,
-                                                 rollBase: SIMD3<Float>?) -> DensityHistogram? {
+                                                 rollBase: SIMD3<Float>?) -> FrameMeasurement? {
         guard let img = try? RawDecoder.smallLinearImage(url: url, settings: decode, maxLongEdge: 1200)
         else { return nil }
         let base: SIMD3<Float>
@@ -1541,7 +1620,15 @@ final class AppModel {
         } else {
             return nil
         }
-        return Analyzer.densityHistogram(Pipeline.framed(img, recipe), base: base)
+        let framed = Pipeline.framed(img, recipe)
+        let space = InversionSpace.rec2020
+        guard let h = Analyzer.densityHistogram(framed, base: base),
+              let m = Analyzer.densityMeasurement(framed, base: base),
+              let w = Analyzer.densityMeasurement(Pipeline.matrix(framed, space.fromSRGB), base: space.convert(base))
+        else { return nil }
+        return FrameMeasurement(hist: h, axis: NeutralAxis.fit(cells: m.cells, points: m.points),
+                                widePoints: FramePoints(black: w.points.black, white: w.points.white),
+                                wideAxis: NeutralAxis.fit(cells: w.cells, points: w.points))
     }
 
     private func saveRoll() {
@@ -1617,8 +1704,8 @@ final class AppModel {
     var referenceKey: ReferenceKey? {
         guard let url = referenceURL, let r = recipes[url] else { return nil }
         return ReferenceKey(url: url, decode: rollDecode.forFrame(r), recipe: r.rendering,
-                            rollBase: r.inversion.baseRect == nil ? rollBaseRGB : nil,
-                            analysis: rollAnalysis)
+                            rollBase: rollBaseRGB(for: r),
+                            analysis: rollAnalysis(for: r))
     }
 
     /// Pin the selected frame as the roll's reference (⇧R).
@@ -1702,19 +1789,20 @@ final class AppModel {
                             width: src.width * e.width, height: src.height * e.height)
             guard let b = Analyzer.average(image, in: px) else { return nil }
             r.inversion.base = b
+        } else if r.inversion.standalone {
+            let kept = r.inversion.autoPoints ? nil : r.inversion.base
+            guard let b = kept ?? Analyzer.clearestFilm(Pipeline.framed(image, r)) else { return nil }
+            r.inversion.base = b
         } else if let rollBase {
             r.inversion.base = rollBase
         } else {
             return nil
         }
-        if r.inversion.autoPoints, let base = r.inversion.base {
-            let source = r.inversion.pointSource
-            let framePoints = PointResolver.needsFramePoints(source, roll: roll)
-                ? Analyzer.densityPoints(Pipeline.framed(image, r), base: base) : nil
-            if let pts = PointResolver.resolve(source, frame: framePoints, roll: roll) {
-                r.inversion.dBlack = pts.black
-                r.inversion.dWhite = pts.white
-            }
+        if r.inversion.autoPoints, let base = r.inversion.base,
+           let pts = PointResolver.automatic(r.inversion, framed: Pipeline.framed(image, r), base: base,
+                                             roll: roll)?.points {
+            r.inversion.dBlack = pts.black
+            r.inversion.dWhite = pts.white
         }
         return r
     }
@@ -1769,6 +1857,7 @@ final class AppModel {
         cancelAnalysis()
         rollBaseTask?.cancel()
         histogramCache = [:]
+        neutralTrust = [:]
         thumbnails.reset()
         thumbnailTask?.cancel()
         thumbnailDirty = []
@@ -1859,7 +1948,8 @@ extension AppModel {
     /// Frame + sample rect (source-normalised, y-up) used to neutralise: this frame's own base
     /// sample, else the roll base on its frame.
     var baseSampleSource: (url: URL, rect: CGRect)? {
-        if let sel = selection, let r = recipes[sel]?.inversion.baseRect { return (sel, r) }
+        if let sel = selection, let inv = recipes[sel]?.inversion, !inv.standalone,
+           let r = inv.baseRect { return (sel, r) }
         if let rb = rollBase, let folder = folderURL {
             return (folder.appendingPathComponent(rb.frame), rb.rect)
         }
