@@ -655,10 +655,6 @@ extension Paper {
 }
 
 extension EditRecipe {
-    /// "Before" for the before/after view: the plain inversion (for a positive: the decode with
-    /// its base curve). Keeps geometry, spots, film base
-    /// and density points; resets exposure/WB, paper, levels, curves, colour mixer, presence
-    /// and sharpening.
     /// Only what affects pixels — for render/histogram cache keys, so typing shooting data
     /// doesn't re-render anything.
     var rendering: EditRecipe {
@@ -667,6 +663,18 @@ extension EditRecipe {
         return r
     }
 
+    /// The frame as if it had just been opened: every adjustment back to its default. Keeps the
+    /// negative/positive mode (with its base curve) and the shooting data, which isn't an edit.
+    var fresh: EditRecipe {
+        var r = AppModel.switched(EditRecipe(), to: source)
+        r.meta = meta
+        return r
+    }
+
+    /// "Before" for the before/after view: the plain inversion (for a positive: the decode with
+    /// its base curve). Keeps geometry, spots, film base
+    /// and density points; resets exposure/WB, paper, levels, curves, colour mixer, presence
+    /// and sharpening.
     var before: EditRecipe {
         var r = self
         r.tone = Tone()

@@ -1094,7 +1094,7 @@ final class AppModel {
         // Spot tool keys: [ ] brush size, ⌫ delete selected, Return to finish.
         if tool == .spot, event.type == .keyDown {
             switch event.keyCode {
-            case 51, 117: deleteSelectedSpot(); return true
+            case 51 where !event.modifierFlags.contains(.command), 117: deleteSelectedSpot(); return true
             case 36, 76: tool = .none; return true
             default: break
             }
@@ -1236,6 +1236,37 @@ final class AppModel {
     func resetGeometry() { recipe.geometry = Geometry(); refreshInversion() }
 
     func toggleTool(_ t: EditTool) { tool = (tool == t) ? .none : t }
+
+    // MARK: - Reset frame
+
+    /// Start a frame from scratch (nil = the selected one). The roll's base, analysis and decode
+    /// settings are not touched. Undoable with ⌘Z.
+    func resetFrame(_ url: URL? = nil, undo: UndoManager? = NSApplication.shared.keyWindow?.undoManager) {
+        guard let url = url ?? selection else { return }
+        replaceRecipe(of: url, with: (recipes[url] ?? EditRecipe()).fresh, undo: undo)
+    }
+
+    /// Swap in a whole recipe. Undo and redo each put back exactly what they replaced, so
+    /// edits made after a reset come back with Redo.
+    private func replaceRecipe(of url: URL, with new: EditRecipe, undo: UndoManager?) {
+        guard files.contains(url) else { return }        // another roll was opened since
+        let old = recipes[url] ?? EditRecipe()
+        guard old != new else { return }
+        undo?.registerUndo(withTarget: self) { [weak undo] model in
+            MainActor.assumeIsolated {
+                model.selection = url                    // show what changes
+                model.replaceRecipe(of: url, with: old, undo: undo)
+            }
+        }
+        undo?.setActionName("Reset Frame")
+        if url == selection {
+            tool = .none
+            showNegative = false
+            selectedLayerID = nil
+        }
+        recipes[url] = new
+        if url == selection { refreshInversion() }       // others re-measure when opened
+    }
 
     // MARK: - Inversion commands
 

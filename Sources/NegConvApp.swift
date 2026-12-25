@@ -66,6 +66,9 @@ struct NegConvApp: App {
                 Button("Paste Settings…") { model.showPasteSheet() }
                     .keyboardShortcut("v", modifiers: [.command, .shift])
                     .disabled(model.clipboard == nil)
+                Button("Reset Frame") { model.resetFrame() }
+                    .keyboardShortcut(.delete, modifiers: [.command, .shift])
+                    .disabled(model.selection == nil)
                 Divider()
                 Button("Save Settings as Preset…") { model.showSavePresetSheet() }
                     .keyboardShortcut("s", modifiers: [.command, .shift])

@@ -102,6 +102,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | tap Z, ⌘1, double-click | 1:1 view (drag/scroll to pan, pinch or +/− to zoom, Esc to fit) |
 | ⇧⌘C / ⇧⌘V | Copy / paste settings |
 | ⇧⌘S | Save settings as preset |
+| ⇧⌘⌫ | Reset frame: clear all its adjustments, keep mode, shooting data and roll settings (⌘Z undoes it) |
 | ⌘E / ⇧⌘E / ⌥⌘E | Export frame / roll / export settings |
 | ⌘I | Roll Info (shooting data for the whole roll) |
 | Esc | Exit current tool |

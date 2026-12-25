@@ -101,7 +101,7 @@ extension AppModel {
         }
         guard tool == .mask, event.type == .keyDown else { return false }
         switch event.keyCode {
-        case 51, 117: deleteSelectedLayer(); return true        // ⌫ / ⌦
+        case 51 where !event.modifierFlags.contains(.command), 117: deleteSelectedLayer(); return true        // ⌫ / ⌦
         case 36, 76, 53: tool = .none; return true              // Return / Enter / Esc
         default: return false
         }

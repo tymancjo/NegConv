@@ -53,7 +53,7 @@ struct InspectorView: View {
                     }
                     HStack {
                         Button("Reset Crop") { model.resetCrop() }
-                        Button("Reset All") { model.resetGeometry() }
+                        Button("Reset Geometry") { model.resetGeometry() }
                     }
                 }
 
@@ -1071,6 +1071,9 @@ struct SourceModeSection: View {
                 .fixedSize()
                 .help("Switch every frame of this folder")
             }
+            Button("Reset Frame") { model.resetFrame() }
+                .disabled(model.selection == nil)
+                .help("Clear every adjustment of this frame and start from scratch (⇧⌘⌫, undo with ⌘Z)")
         } footer: {
             Text(model.recipe.isPositive
                  ? "Digital photo: no film-base division and no inversion. White balance as shot, filmic base curve."

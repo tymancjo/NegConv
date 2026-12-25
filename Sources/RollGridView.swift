@@ -180,6 +180,8 @@ struct FrameContextMenu: View {
         Button(model.isExcluded(url) ? "Include in Roll Analysis" : "Exclude from Roll Analysis") {
             model.toggleExcluded(url)
         }
+        Divider()
+        Button("Reset Frame") { model.resetFrame(url) }
     }
 }
 

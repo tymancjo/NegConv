@@ -255,7 +255,8 @@ enum HelpContent {
         ]),
         HelpStep(title: "Copy to other frames", body: [
             "**⇧⌘C** copy settings → next frame **⇧⌘V** (choose what to paste, or Paste to All Frames).",
-            "**⇧⌘S** saves the settings as a named **preset** (e.g. per film stock); **Edit → Apply Preset** (one frame or the whole roll). Presets are files in the Presets folder (Edit → Show Presets Folder): rename or delete them in Finder."
+            "**⇧⌘S** saves the settings as a named **preset** (e.g. per film stock); **Edit → Apply Preset** (one frame or the whole roll). Presets are files in the Presets folder (Edit → Show Presets Folder): rename or delete them in Finder.",
+            "**Reset Frame** (top of the inspector, **⇧⌘⌫**, or right-click a frame) clears every adjustment: crop, spots, layers and the frame's own base sample too. The Negative/Positive mode, shooting data and roll settings stay. **⌘Z** brings the edits back until you quit."
         ]),
         HelpStep(title: "Export", body: [
             "**⌘E** exports the frame, **⇧⌘E** the roll. The first export of a roll asks for a folder (a subfolder named after the roll is created inside) and later exports of that roll go there; **Change Folder…** picks another. Format, size, presets and destination: **⌥⌘E**; switch presets in the Export menu."
@@ -290,6 +291,7 @@ enum HelpContent {
         ("Z, ⌘1, dbl-click", "1:1 view (drag/scroll to pan, pinch or +/− to zoom, Esc to fit)"),
         ("⇧⌘C  ⇧⌘V", "Copy / paste settings"),
         ("⇧⌘S", "Save settings as preset"),
+        ("⇧⌘⌫", "Reset frame: clear all adjustments (⌘Z undoes it)"),
         ("⌘E  ⇧⌘E  ⌥⌘E", "Export frame / roll / export settings"),
         ("⌘I", "Roll Info (shooting data for the whole roll)"),
         ("⇧⌘I", "Import rolls from a card"),
