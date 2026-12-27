@@ -126,14 +126,24 @@ enum ShadowCleaner {
         }
     }
 
+    /// Exact value of a half float from its bits. Swift's `Float16` doesn't exist on Intel Macs.
+    @inline(__always)
+    static func float(_ half: UInt16) -> Float {
+        let sign = UInt32(half & 0x8000) << 16, rest = UInt32(half & 0x7FFF)
+        if rest >= 0x7C00 { return Float(bitPattern: sign | 0x7F80_0000 | (rest & 0x3FF) << 13) }   // ∞, NaN
+        // Exponent and mantissa moved into place; 2^112 corrects the bias, denormals included.
+        let magnitude = Float(bitPattern: rest << 13) * 0x1p112
+        return Float(bitPattern: sign | magnitude.bitPattern)
+    }
+
     /// `bytes`: half-float RGBA rows.
     private static func measure(_ bytes: UnsafeRawPointer, width w: Int, height h: Int, stride: Int,
                                 expected: Measurement) -> Measurement? {
         /// (luma, r − g, b − g); nil outside the picture (corners of a panorama).
         func pixel(_ x: Int, _ y: Int) -> SIMD3<Float>? {
-            let p = (bytes + y * stride + x * 8).assumingMemoryBound(to: Float16.self)
-            guard p[3] > 0.99 else { return nil }
-            let r = Float(p[0]), g = Float(p[1]), b = Float(p[2])
+            let p = (bytes + y * stride + x * 8).assumingMemoryBound(to: UInt16.self)
+            guard float(p[3]) > 0.99 else { return nil }
+            let r = float(p[0]), g = float(p[1]), b = float(p[2])
             return SIMD3(0.25 * r + 0.5 * g + 0.25 * b, r - g, b - g)
         }
 

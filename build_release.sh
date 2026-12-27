@@ -1,12 +1,12 @@
 #!/bin/zsh
-# Build a Release copy of NegConv (Apple Silicon + Intel) and zip it into dist/.
+# Build a Release copy of NegConv (Apple Silicon only since 1.6) and zip it into dist/.
 # Usage: ./build_release.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 
 rm -rf build
 xcodebuild -project NegConv.xcodeproj -target NegConv -configuration Release \
-  ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64" \
+  ONLY_ACTIVE_ARCH=NO ARCHS="arm64" \
   CODE_SIGN_IDENTITY=- SYMROOT="$PWD/build" \
   build | grep -E "error:|warning:|BUILD" || true
 

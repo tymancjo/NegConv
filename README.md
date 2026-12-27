@@ -9,7 +9,7 @@ Native macOS app for converting camera-scanned colour negatives (Nikon NEF, Cano
 ![App Window](readmepic/app_window.png)
 
 ## Install
-1. Download the latest `NegConv-<version>-<build>.zip` from [Releases](../../releases) (Apple Silicon + Intel, macOS 14 or newer).
+1. Download the latest `NegConv-<version>-<build>.zip` from [Releases](../../releases) (macOS 14 or newer; Apple Silicon only since 1.6, version 1.5 also runs on Intel).
 2. Unzip it and drag **NegConv.app** to **Applications**.
 3. The app is not signed with an Apple Developer ID, so macOS will block it on first launch ("app is damaged" or "cannot be verified"). Remove the quarantine flag once in Terminal:
    ```bash
@@ -31,7 +31,7 @@ Already configured in the project: Swift 5 mode, default actor isolation `noniso
 
 ### Copy for another Mac
 ```bash
-./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon + Intel)
+./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon only since 1.6)
 ```
 Current version: **1.5** (build 21). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
 
