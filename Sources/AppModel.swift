@@ -136,6 +136,7 @@ final class AppModel {
         didSet { if oldValue != exportSettings { exportSettings.save() } }
     }
     var isExportSettingsShown = false
+    var isPanoramaSheetShown = false
 
     private(set) var isExporting = false
     private(set) var exportStatus: String?
@@ -308,6 +309,8 @@ final class AppModel {
         }
     }
 
+    /// Panoramas have no Apple version to compare with.
+    var showsAppleDefault: Bool { compareAppleDefault && selection.map(Panorama.isPanorama) != true }
     var compareAppleDefault = false {
         didSet { if oldValue != compareAppleDefault { scheduleDecode(debounce: false) } }
     }
@@ -389,7 +392,7 @@ final class AppModel {
     /// `linear` (1 = full resolution), so the sharpening radius matches the export.
     private func processed(_ linear: CIImage, scale: CGFloat, clip: Bool) -> CIImage {
         let cropped = Pipeline.framed(linear, recipe)
-        if showNegative || compareAppleDefault || !recipe.isRenderable { return cropped }
+        if showNegative || showsAppleDefault || !recipe.isRenderable { return cropped }
         var positive = Pipeline.positive(cropped, displayRecipe, detailScale: scale,
                                          sourceSize: linear.extent.size, output: exportSettings.format)
         if showMask, tool == .mask, let layer = selectedLayer {
@@ -994,7 +997,7 @@ final class AppModel {
 
     private var currentKey: FullResKey? {
         selection.map { FullResKey(url: $0, settings: rollDecode.forFrame(recipe),
-                                   mode: compareAppleDefault ? .appleDefault : .neutralLinear) }
+                                   mode: showsAppleDefault ? .appleDefault : .neutralLinear) }
     }
 
     /// Frame of the preview in window coordinates (SwiftUI global, top-left origin).
@@ -1335,7 +1338,9 @@ final class AppModel {
     /// settings are not touched. Undoable with ⌘Z.
     func resetFrame(_ url: URL? = nil, undo: UndoManager? = NSApplication.shared.keyWindow?.undoManager) {
         guard let url = url ?? selection else { return }
-        replaceRecipe(of: url, with: (recipes[url] ?? EditRecipe()).fresh, undo: undo)
+        var fresh = (recipes[url] ?? EditRecipe()).fresh
+        if Panorama.isPanorama(url), let p = try? Panorama.load(url) { fresh.geometry.crop = p.fullCrop() }
+        replaceRecipe(of: url, with: fresh, undo: undo)
     }
 
     /// Swap in a whole recipe. Undo and redo each put back exactly what they replaced, so
@@ -1886,7 +1891,7 @@ final class AppModel {
         let linear: CIImage
         if let d = referenceDecode, d.url == key.url, d.decode == key.decode {
             linear = d.image
-        } else if let p = preview, p.url == key.url, !compareAppleDefault {
+        } else if let p = preview, p.url == key.url, !showsAppleDefault {
             linear = p.image                                   // reference is the open frame
         } else {
             let url = key.url, settings = key.decode, edge = Self.previewLongEdge
@@ -2014,8 +2019,8 @@ final class AppModel {
         let items = (try? FileManager.default.contentsOfDirectory(
             at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         files = items
-            .filter { RawDecoder.supportedExtensions.contains($0.pathExtension.lowercased()) }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .filter { RawDecoder.supportedExtensions.contains($0.pathExtension.lowercased()) || Panorama.isPanorama($0) }
+            .sorted(by: Self.rollOrder)
 
         // Load sidecars without immediately re-writing them.
         suppressSave = true
@@ -2025,6 +2030,8 @@ final class AppModel {
             if let s = Sidecar.load(for: f) {
                 loaded[f] = s.recipe
                 if rollSettings == nil { rollSettings = s.decode }
+            } else if Panorama.isPanorama(f) {
+                loaded[f] = Self.switched(EditRecipe(), to: .positive)      // lost its sidecar
             }
         }
         recipes = loaded
@@ -2061,7 +2068,7 @@ final class AppModel {
             return
         }
         let settings = rollDecode.forFrame(recipe)
-        let mode: DecodeMode = compareAppleDefault ? .appleDefault : .neutralLinear
+        let mode: DecodeMode = showsAppleDefault ? .appleDefault : .neutralLinear
         dropFullResIfStale()        // new frame or new decode settings: the full-res copy is invalid
 
         decodeTask = Task { [decoder] in
@@ -2091,6 +2098,73 @@ final class AppModel {
     }
 }
 
+
+// MARK: - Panoramas
+
+extension AppModel {
+    nonisolated static func rollOrder(_ a: URL, _ b: URL) -> Bool {
+        a.lastPathComponent.localizedStandardCompare(b.lastPathComponent) == .orderedAscending
+    }
+
+    /// Align `urls`, write the `.negpano` file next to them and open it. It starts with the look
+    /// of its reference frame (if that is a positive), cropped to the part without empty corners.
+    /// Returns the frames that could only be shifted into place.
+    func createPanorama(from urls: [URL], progress: @escaping @Sendable (Double) -> Void) async throws -> [String] {
+        guard let folder = folderURL else { return [] }
+        let build = Task.detached(priority: .userInitiated) { try Panorama.build(urls, progress: progress) }
+        let built = try await withTaskCancellationHandler { try await build.value } onCancel: { build.cancel() }
+        try Task.checkCancellation()
+        guard folderURL == folder else { throw CancellationError() }
+
+        // "…_9803" + "…_9805" → "…_9803-9805"
+        let first = urls[0].deletingPathExtension().lastPathComponent
+        let last = urls[urls.count - 1].deletingPathExtension().lastPathComponent
+        let tail = String(last.reversed().prefix { $0.isNumber }.reversed())
+        let name = "\(first)-\(tail.isEmpty ? last : tail)"
+        var url = folder.appendingPathComponent(name).appendingPathExtension(Panorama.fileExtension)
+        var n = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = folder.appendingPathComponent("\(name) \(n)").appendingPathExtension(Panorama.fileExtension)
+            n += 1
+        }
+        try built.panorama.save(to: url)
+
+        let reference = built.panorama.urls(besides: url)[built.panorama.reference]
+        var r = recipes[reference] ?? EditRecipe()
+        if !r.isPositive { r = Self.switched(EditRecipe(), to: .positive) }
+        r.spots = []            // these are tied to places in the single frame
+        r.layers = []
+        r.geometry = Geometry(crop: built.crop)
+        files = (files + [url]).sorted(by: Self.rollOrder)
+        recipes[url] = r
+        tool = .none
+        picksOnly = false
+        selection = url
+        return built.weak
+    }
+
+    /// Move a panorama (its file and its edits, never the RAW frames) to the Trash.
+    func trashPanorama(_ url: URL) {
+        guard Panorama.isPanorama(url), files.contains(url) else { return }
+        flushSaves()
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        } catch {
+            errorMessage = "Couldn't move \(url.lastPathComponent) to the Trash: \(error.localizedDescription)"
+            return
+        }
+        try? FileManager.default.trashItem(at: Sidecar.url(for: url), resultingItemURL: nil)
+        if selection == url {
+            let i = files.firstIndex(of: url) ?? 0
+            tool = .none
+            selection = i + 1 < files.count ? files[i + 1] : (i > 0 ? files[i - 1] : nil)
+        }
+        files.removeAll { $0 == url }
+        recipes[url] = nil
+        if isPicked(url) { togglePicked(url) }
+        if referenceName == url.lastPathComponent { clearReference() }
+    }
+}
 
 // MARK: - Neutralise film base in the RAW decode
 

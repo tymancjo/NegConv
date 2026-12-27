@@ -83,7 +83,7 @@ struct InspectorView: View {
                             LabeledContent("As-shot WB", value: String(format: "%.0f K · %+.0f",
                                                                        p.asShotTemperature, p.asShotTint))
                         }
-                        LabeledContent("Sensor",
+                        LabeledContent(Panorama.isPanorama(p.url) ? "Panorama" : "Sensor",
                                        value: "\(Int(p.nativeSize.width)) × \(Int(p.nativeSize.height))")
                         LabeledContent("Preview",
                                        value: "\(Int(p.image.extent.width)) × \(Int(p.image.extent.height)) (×\(String(format: "%.2f", Double(p.scale))))")
@@ -248,6 +248,7 @@ struct RawDecodeSection: View {
                 }
                 .disabled(wb == nil)
                 Toggle("Compare: Apple default decode", isOn: $model.compareAppleDefault)
+                    .disabled(model.selection.map(Panorama.isPanorama) == true)
             } label: {
                 HStack {
                     Text("RAW White Balance")
@@ -296,6 +297,7 @@ struct RawDecodeSection: View {
                     Button("Reset Decode Settings") { model.rollDecode = DecodeSettings() }
                 }
                 Toggle("Compare: Apple default decode", isOn: $model.compareAppleDefault)
+                    .disabled(model.selection.map(Panorama.isPanorama) == true)
             } label: {
                 HStack {
                     Text("RAW Decode — fixed per roll")

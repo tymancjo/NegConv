@@ -160,6 +160,12 @@ struct FrameBadges: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            if Panorama.isPanorama(url) {
+                Image(systemName: "pano")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("Panorama")
+            }
             if model.isPicked(url) {
                 Image(systemName: "flag.fill")
                     .font(.caption)
@@ -213,6 +219,11 @@ struct FrameContextMenu: View {
         }
         Divider()
         Button("Reset Frame") { model.resetFrame(url) }
+        Divider()
+        Button("New Panorama…") { model.selection = url; model.isPanoramaSheetShown = true }
+        if Panorama.isPanorama(url) {
+            Button("Move Panorama to Trash") { model.trashPanorama(url) }
+        }
     }
 }
 

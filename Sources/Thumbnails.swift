@@ -147,6 +147,9 @@ enum ThumbnailRenderer {
 
     static func make(_ url: URL, _ source: ThumbnailSource, key: String) -> CGImage? {
         switch source {
+        case .embedded where Panorama.isPanorama(url):      // no camera preview: plain linear
+            return (try? RawDecoder.smallLinearImage(url: url, settings: DecodeSettings(asShot: true),
+                                                     maxLongEdge: decodeLongEdge)).flatMap(render)
         case .embedded:
             return imageIOThumbnail(url, fromImage: false)
         case .file:

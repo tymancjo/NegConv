@@ -25,4 +25,5 @@ example_2/
 *.RAF
 *.raf
 *.negconv.json
+*.negpano
 NegConv Roll.json

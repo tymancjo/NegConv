@@ -68,6 +68,7 @@ NegConv can also edit ordinary digital RAW photos, not only film scans. Open the
 - **Highlights / Shadows** in Exposure & White Balance (these work for negatives too). Since 1.1 they work locally, on an edge-aware brightness map, so a bright sky gets darker while its texture keeps its contrast, without halos.
 - **Colour space** (Base Curve section): new and unedited photos use **Rec. 2020**. The base curve and colour mixer then work in a wide gamut, Highlights at −100 brings everything the sensor recorded back below white at any exposure, and colours are fitted softly into the export's colour space (the preview shows the chosen export format). Photos edited before 1.5 stay on **sRGB (old)** and keep their look; switch them one by one or with **Use for Whole Roll**.
 - **Noise Reduction** (above Sharpen): Apple's RAW luminance and colour noise reduction, applied in the decoder. Positive frames only.
+- **Panoramas**: select one of the overlapping frames and press **⇧⌘P** (or right-click → **New Panorama…**), check the ticked frames (2 to 9, one camera), **Create Panorama**. It appears in the list as one photo that is stitched from the RAW data in linear light *before* any edit, so it has the same editing range as a single NEF, and exports like one. Made for shift-lens frames (rows, columns, grids); small camera turns work too, wide turns don't (no cylindrical projection).
 - Everything else is the same: crop, layers, levels, curves, colour mixer, presence, sharpening, spots, copy/paste, export. Exports keep the photo's own EXIF (camera, lens, exposure, date, GPS).
 
 Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *scanning* camera's EXIF. **File → Retag Exported Photos…** rewrites the metadata of a folder of JPEG / TIFF exports so they describe the analog shot instead:
@@ -116,6 +117,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 
 ## Files
 - `<name>.NEF.negconv.json` (or `.CR3`, `.RAF`, …) — per-frame recipe (incl. per-frame shooting data) + roll decode settings (autosaved).
+- `<first>-<last>.negpano` — a panorama: which RAW frames, how they fit (homography + exposure match), canvas size. No pixels; the RAW files have to stay next to it. Its edits are in `<name>.negpano.negconv.json`.
 - `NegConv Roll.json` — roll decode settings (authoritative), roll base (frame, area, RGB), excluded frames, picks, reference frame, roll info (shooting data), roll analysis (pooled points + per-frame fingerprints for the "out of date" check).
 - `NegConv Retag.json` (in a folder of exports) — roll info and per-frame overrides of the Retag window.
 - Thumbnails of edited frames are cached in `~/Library/Containers/<app>/Data/Library/Caches/…/Thumbnails/` (safe to delete).
@@ -125,6 +127,9 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | File | Role |
 |---|---|
 | `RawDecoder.swift` | Neutral linear CIRAWFilter decode (preview frozen RGBAh, small decode for analysis, export fresh full-res) |
+| `Panorama.swift` | `.negpano` model, building (spanning tree of matched pairs, reference frame, largest full crop), two-band seam blending on the GPU (`negPanoWarp`, `negPanoDetail`, `negPanoTones`, `negPanoMerge`) |
+| `PanoramaAligner.swift` | Pair matching: coarse correlation → sub-pixel patch matching → RANSAC homography; exposure offset from the overlap |
+| `PanoramaSheet.swift` | Choose-frames window |
 | `Pipeline.swift` | Pure image pipeline: spots (discs + brush strokes) → orient → straighten → crop → invert → tone (gain, paper, levels) → curves → colour mixer → presence → sharpen; `Polyline` helpers; fit layout; kernel loading |
 | `NegKernels.metal` | `negInvert`, `negTone`, `negCurves` (LUT sampler), `negColorMix`, `negPresence` (OkLab), `negSharpLuma` + `negSharpen` (luminance unsharp mask), `negClip` (clipping overlay) (all premultiplied-alpha safe) |
 | `Curves.swift` | Curves model (tolerant decoding), monotone cubic spline, 1024-entry LUT baking + cache |

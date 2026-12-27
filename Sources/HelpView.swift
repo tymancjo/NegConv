@@ -265,6 +265,11 @@ enum HelpContent {
             "For ordinary digital RAWs: pick **Positive** at the top of the inspector, or **Roll ▸ Set Whole Roll to Positive**. No film base, no inversion.",
             "New and unedited photos use the **Rec. 2020** colour space (Base Curve section): Highlights at −100 brings everything the sensor recorded back below white, at any exposure, and colours are fitted softly into the export's colour space. Photos edited before 1.5 stay on **sRGB (old)** and keep their look; switch them there, or **Use for Whole Roll**.",
             "**RAW White Balance**: as shot from the camera, adjustable in Kelvin / tint (presets, **As Shot**). **Base Curve** (the Paper section) gives the default look — tweak or Reset. Everything else works as for negatives; exports keep the camera's EXIF."
+        ]),
+        HelpStep(title: "Panoramas (shift lens or hand-turned)", body: [
+            "Select one of the frames, then **⇧⌘P** (or right-click → **New Panorama…**). Frames shot within 15 s of each other are ticked already; change the ticks if needed and press **Create Panorama**. 2 to 9 overlapping frames from one camera, in a row, a column or a grid.",
+            "The panorama appears in the list as one photo (marked with a small panorama icon). It is stitched from the RAW data before any edit, so white balance, highlights, shadows and noise reduction have the same range as on a single RAW. All frames share one white balance, and small exposure differences are evened out.",
+            "It starts with the look of its middle frame and a crop without empty corners. The RAW files are not changed and have to stay in the folder: the panorama is only a small `.negpano` file next to them. Right-click → **Move Panorama to Trash** removes it. Wide turns of the camera need a projection NegConv doesn't have; shifts and small turns are fine."
         ])
     ]
 
@@ -297,6 +302,7 @@ enum HelpContent {
         ("⇧⌘⌫", "Reset frame: clear all adjustments (⌘Z undoes it)"),
         ("⌘E  ⇧⌘E  ⌥⇧⌘E", "Export frame / roll / picks"),
         ("⌥⌘E", "Export settings"),
+        ("⇧⌘P", "New panorama from overlapping frames"),
         ("⌘I", "Roll Info (shooting data for the whole roll)"),
         ("⇧⌘I", "Import rolls from a card"),
         ("Esc", "Exit current tool"),

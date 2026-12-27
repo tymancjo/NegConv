@@ -393,6 +393,48 @@ float4 negSharpen(coreimage::sample_t s, coreimage::sample_t blurred, float amou
     return premul(spow(e, float3(2.2)), s.a);
 }
 
+// MARK: - Panorama (see Panorama.stitched)
+
+/// One frame placed on the panorama canvas. r0…r2: canvas pixel → frame pixel (homography).
+/// Catmull-Rom (cubic = 1) keeps fine detail where a frame lands between pixels, and returns the
+/// exact pixels where it doesn't. Outside the frame: transparent.
+float4 negPanoWarp(coreimage::sampler src, float3 r0, float3 r1, float3 r2, float2 size, float cubic,
+                   coreimage::destination dest) {
+    float3 d = float3(dest.coord(), 1.0);
+    float2 p = float2(dot(r0, d), dot(r1, d)) / dot(r2, d);
+    if (any(p < float2(0.0)) || any(p > size)) return float4(0.0);
+    float2 lo = float2(0.5), hi = size - 0.5;
+    if (cubic < 0.5) return float4(src.sample(src.transform(clamp(p, lo, hi))).rgb, 1.0);
+    float2 b = floor(p - 0.5) + 0.5, f = p - b;
+    float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+    float wx[4] = { w0.x, w1.x, w2.x, w3.x }, wy[4] = { w0.y, w1.y, w2.y, w3.y };
+    float3 sum = float3(0.0);
+    for (int j = 0; j < 4; j++) {
+        for (int i = 0; i < 4; i++) {
+            float2 q = clamp(b + float2(float(i) - 1.0, float(j) - 1.0), lo, hi);
+            sum += wx[i] * wy[j] * src.sample(src.transform(q)).rgb;
+        }
+    }
+    return float4(sum, 1.0);
+}
+
+/// Weighted sums over the frames (rgb = Σ w·c, a = Σ w; not colours yet). Detail = frame minus
+/// its smooth tones, switched sharply at the seams; tones are faded widely.
+float4 negPanoDetail(coreimage::sample_t acc, coreimage::sample_t full, coreimage::sample_t low,
+                     coreimage::sample_t w, float gain) {
+    float a = full.a * w.r;
+    return acc + float4((full.rgb - low.rgb) * gain * a, a);
+}
+float4 negPanoTones(coreimage::sample_t acc, coreimage::sample_t low, coreimage::sample_t w, float gain) {
+    float a = low.a * w.g;
+    return acc + float4(low.rgb * gain * a, a);
+}
+float4 negPanoMerge(coreimage::sample_t detail, coreimage::sample_t tones) {
+    if (tones.a <= 0.0 || detail.a <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);    // empty corner: black
+    return float4(detail.rgb / detail.a + tones.rgb / tones.a, 1.0);
+}
+
 // MARK: - Local adjustment layers
 
 /// Mask of one layer, generated from the destination pixel position (framed-image pixels).

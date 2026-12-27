@@ -54,12 +54,36 @@ actor RawDecoder {
     /// As-shot WB of the cached filter, captured before our settings overwrite it.
     private var cachedAsShot: (temperature: Float, tint: Float) = (5500, 0)
 
+    /// The same for the frames of the current panorama.
+    private var panoURL: URL?
+    private var panoFilters: [URL: OpenFilter] = [:]
+
+    typealias OpenFilter = (filter: CIRAWFilter, asShot: (temperature: Float, tint: Float))
+
+    static func openFilter(_ url: URL) throws -> OpenFilter {
+        guard let f = CIRAWFilter(imageURL: url) else { throw RawDecodeError.unsupported(url) }
+        return (f, (f.neutralTemperature, f.neutralTint))
+    }
+
     func decode(url: URL,
                 settings: DecodeSettings,
                 mode: DecodeMode,
                 maxLongEdge: CGFloat?) throws -> DecodedRaw {
         try Task.checkCancellation()        // superseded while waiting for the previous decode
         let start = Date()
+        if Panorama.isPanorama(url) {
+            if panoURL != url { panoURL = url; panoFilters = [:] }
+            let p = try Self.panorama(url: url, settings: settings, maxLongEdge: maxLongEdge) { u in
+                if let f = panoFilters[u] { return f }
+                let f = try Self.openFilter(u)
+                panoFilters[u] = f
+                return f
+            }
+            return DecodedRaw(url: url, image: p.image, nativeSize: p.size, scale: Float(p.scale),
+                              camera: Self.cameraModel(Panorama.metadataSource(url)),
+                              seconds: Date().timeIntervalSince(start),
+                              asShotTemperature: p.asShot.temperature, asShotTint: p.asShot.tint)
+        }
 
         let filter: CIRAWFilter
         var asShot = cachedAsShot
@@ -122,6 +146,7 @@ actor RawDecoder {
     /// Full-resolution, NOT frozen linear image from a fresh filter — for export, so it can be
     /// rendered in full float precision and never shares state with the preview decoder.
     static func linearImage(url: URL, settings: DecodeSettings) throws -> CIImage {
+        if Panorama.isPanorama(url) { return try panorama(url: url, settings: settings, maxLongEdge: nil).image }
         guard let f = CIRAWFilter(imageURL: url) else { throw RawDecodeError.unsupported(url) }
         configureNeutral(f, settings, asShot: (f.neutralTemperature, f.neutralTint))
         f.scaleFactor = 1
@@ -133,17 +158,58 @@ actor RawDecoder {
     /// Small, frozen linear decode for measurements (roll analysis, roll base). Same neutral
     /// settings as the preview; Core Image's scaled RAW path keeps this fast.
     static func smallLinearImage(url: URL, settings: DecodeSettings, maxLongEdge: CGFloat) throws -> CIImage {
-        guard let f = CIRAWFilter(imageURL: url) else { throw RawDecodeError.unsupported(url) }
-        configureNeutral(f, settings, asShot: (f.neutralTemperature, f.neutralTint))
-        let n = f.nativeSize
-        f.scaleFactor = Float(min(1, maxLongEdge / max(n.width, n.height, 1)))
+        if Panorama.isPanorama(url) { return try panorama(url: url, settings: settings, maxLongEdge: maxLongEdge).image }
+        return try frozenImage(url: url, settings: settings, scale: nil, maxLongEdge: maxLongEdge).image
+    }
+
+    /// One RAW file, linear and rendered to memory, at `scale` or fitted into `maxLongEdge`.
+    static func frozenImage(url: URL, settings: DecodeSettings, scale: Double?,
+                            maxLongEdge: CGFloat = .infinity,
+                            open: (URL) throws -> OpenFilter = openFilter) throws -> (image: CIImage, nativeSize: CGSize) {
+        let (f, asShot) = try open(url)
+        configureNeutral(f, settings, asShot: asShot)
+        var n = f.nativeSize
+        f.scaleFactor = Float(scale ?? min(1, maxLongEdge / max(n.width, n.height, 1)))
         guard var img = f.outputImage else { throw RawDecodeError.renderFailed(url) }
         img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
         guard let cg = RenderEngine.previewContext.createCGImage(
             img, from: img.extent, format: .RGBAh,
             colorSpace: RenderEngine.workingSpace, deferred: false
         ) else { throw RawDecodeError.renderFailed(url) }
-        return CIImage(cgImage: cg, options: [.colorSpace: RenderEngine.workingSpace])
+        // The picture comes out upright; make sure the size does too.
+        if (cg.width > cg.height) != (n.width > n.height) { n = CGSize(width: n.height, height: n.width) }
+        return (CIImage(cgImage: cg, options: [.colorSpace: RenderEngine.workingSpace]), n)
+    }
+
+    /// A panorama, stitched from its RAW frames in linear light and rendered to memory. All frames
+    /// get the same white balance: with "as shot", the reference frame's.
+    static func panorama(url: URL, settings: DecodeSettings, maxLongEdge: CGFloat?,
+                         open: (URL) throws -> OpenFilter = openFilter) throws
+        -> (image: CIImage, size: CGSize, scale: Double, asShot: (temperature: Float, tint: Float)) {
+        let pano = try Panorama.load(url)
+        let urls = pano.urls(besides: url)
+        for u in urls where !FileManager.default.fileExists(atPath: u.path) {
+            throw PanoramaError.missing(u.lastPathComponent)
+        }
+        let scale = maxLongEdge.map { min(1, Double($0) / Double(max(pano.width, pano.height))) } ?? 1
+        let asShot = try open(urls[pano.reference]).asShot
+        var shared = settings
+        if settings.asShot {
+            shared.asShot = false
+            shared.temperature = asShot.temperature
+            shared.tint = asShot.tint
+        }
+        let images = try urls.map { u in
+            try Task.checkCancellation()
+            return try autoreleasepool { try frozenImage(url: u, settings: shared, scale: scale, open: open).image }
+        }
+        guard let stitched = pano.stitched(images, scale: scale),
+              let cg = RenderEngine.previewContext.createCGImage(
+                stitched, from: stitched.extent, format: .RGBAh,
+                colorSpace: RenderEngine.workingSpace, deferred: false)
+        else { throw RawDecodeError.renderFailed(url) }
+        return (CIImage(cgImage: cg, options: [.colorSpace: RenderEngine.workingSpace]), pano.size, scale,
+                (asShot.temperature, asShot.tint))
     }
 
     /// A linear decode: the output should be proportional to the light that hit the sensor.

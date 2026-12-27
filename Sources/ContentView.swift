@@ -207,6 +207,9 @@ struct ContentView: View {
         .sheet(isPresented: $model.isExportSettingsShown) {
             ExportSettingsSheet()
         }
+        .sheet(isPresented: $model.isPanoramaSheetShown) {
+            PanoramaSheet()
+        }
         .sheet(isPresented: $model.isSavePresetSheetShown) {
             SavePresetSheet()
         }

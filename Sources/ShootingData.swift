@@ -216,6 +216,7 @@ enum ExportMetadata {
     /// Software tag and the roll's photographer/copyright when set. Orientation and pixel
     /// dimensions are dropped: the decode is already upright and may be cropped/resized.
     static func cameraProperties(of url: URL, roll: RollMetadata, software: String) -> [CFString: Any] {
+        let url = Panorama.metadataSource(url)
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
         else { return [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFSoftware: software]] }
@@ -249,6 +250,7 @@ enum ExportMetadata {
 
     /// Capture time of the scan NEF (its own EXIF), else the file's modification date.
     static func scanDate(of url: URL) -> Date? {
+        let url = Panorama.metadataSource(url)
         if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
            let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any],

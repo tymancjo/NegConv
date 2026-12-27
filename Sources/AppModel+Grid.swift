@@ -52,7 +52,7 @@ extension AppModel {
     /// measured on that decode (as shown in the editor), downsized to thumbnail size.
     private func liveThumbnail() -> CGImage? {
         guard let selection, let decode = preview, decode.url == selection,
-              !compareAppleDefault, recipe.isRenderable else { return nil }
+              !showsAppleDefault, recipe.isRenderable else { return nil }
         let r = recipe
         return ThumbnailRenderer.render(Pipeline.positive(Pipeline.framed(decode.image, r), r, detailScale: 0,
                                                                   sourceSize: decode.image.extent.size,
@@ -125,7 +125,7 @@ extension AppModel {
     /// Does `FrameBadges` show anything for this frame?
     func hasBadges(_ url: URL) -> Bool {
         let name = url.lastPathComponent
-        return isPicked(url) || isExcluded(url) || rollAnalysis?.exposure(of: name) != nil
+        return Panorama.isPanorama(url) || isPicked(url) || isExcluded(url) || rollAnalysis?.exposure(of: name) != nil
             || referenceName == name || rollBase?.frame == name || isEdited(url)
     }
 

@@ -30,6 +30,9 @@ struct NegConvApp: App {
                 Button("Export Picks — \(model.exportSettings.summary)") { model.exportPicks() }
                     .keyboardShortcut("e", modifiers: [.command, .option, .shift])
                     .disabled(model.isExporting || model.exportablePickCount == 0)
+                Button("New Panorama…") { model.isPanoramaSheetShown = true }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                    .disabled(model.files.count < 2)
                 Button("Roll Info…") { model.isRollInfoShown = true }
                     .keyboardShortcut("i")
                     .disabled(model.folderURL == nil)
