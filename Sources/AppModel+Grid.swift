@@ -55,7 +55,8 @@ extension AppModel {
               !compareAppleDefault, recipe.isRenderable else { return nil }
         let r = recipe
         return ThumbnailRenderer.render(Pipeline.positive(Pipeline.framed(decode.image, r), r, detailScale: 0,
-                                                                  sourceSize: decode.image.extent.size))
+                                                                  sourceSize: decode.image.extent.size,
+                                                                  output: .jpeg))
     }
 
     // MARK: - Keys
@@ -118,10 +119,7 @@ extension AppModel {
     func isEdited(_ url: URL) -> Bool {
         guard let r = recipes[url] else { return false }
         if !r.isPositive, r.inversion.baseRect != nil || r.inversion.base != nil { return true }
-        var a = r.rendering, b = r.fresh.rendering
-        a.inversion = Inversion(); b.inversion = Inversion()
-        a.version = 0; b.version = 0
-        return a != b
+        return !r.isUntouched
     }
 
     /// Does `FrameBadges` show anything for this frame?

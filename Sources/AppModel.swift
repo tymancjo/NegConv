@@ -377,7 +377,8 @@ final class AppModel {
             // Whole frame, as a positive if possible, so horizons/verticals are easy to see.
             let full = Pipeline.straightened(Pipeline.oriented(Pipeline.spotted(decode.image, recipe.spots), g), g)
             guard recipe.isRenderable, !showNegative else { return full }
-            return Pipeline.positive(full, displayRecipe, detailScale: CGFloat(decode.scale))
+            return Pipeline.positive(full, displayRecipe, detailScale: CGFloat(decode.scale),
+                                     output: exportSettings.format)
         case .none, .whiteBalance, .spot, .colorPick, .mask:
             return processed(decode.image, scale: CGFloat(decode.scale), clip: clip)
         }
@@ -390,7 +391,7 @@ final class AppModel {
         let cropped = Pipeline.framed(linear, recipe)
         if showNegative || compareAppleDefault || !recipe.isRenderable { return cropped }
         var positive = Pipeline.positive(cropped, displayRecipe, detailScale: scale,
-                                         sourceSize: linear.extent.size)
+                                         sourceSize: linear.extent.size, output: exportSettings.format)
         if showMask, tool == .mask, let layer = selectedLayer {
             positive = Pipeline.maskOverlay(positive, layer: layer,
                                             space: LayerSpace(geometry: recipe.geometry,
@@ -438,7 +439,7 @@ final class AppModel {
         guard let decode = currentDecode, recipe.isRenderable else { return }
         let positive = Pipeline.curved(
             Pipeline.toned(Pipeline.inverted(Pipeline.framed(decode.image, recipe), recipe),
-                           recipe.tone, recipe.paper),
+                           recipe.tone, recipe.paper, wide: recipe.isWide),
             recipe.curves)
         guard let lin = Analyzer.average(positive, around: p) else { return }
         // γ-encode like the kernel, then HSV.
@@ -802,6 +803,8 @@ final class AppModel {
             // A preset with automatic points keeps the frame's inversion space, so presets saved
             // before 1.4 don't switch new frames back to sRGB. (Manual points need their space.)
             if isPreset, src.inversion.autoPoints { src.inversion.space = target.inversion.space }
+            // Likewise its rendering: Highlights and the base curve then work as in the frame's others.
+            if isPreset { src.toneSpace = target.isPositive ? target.toneSpace : .rec2020 }
             recipes[url] = pasted(src, into: target, options: options)
         }
         refreshInversion()          // current frame now; others re-measure when opened
@@ -811,6 +814,8 @@ final class AppModel {
         let o = options ?? pasteOptions
         var r = target
         if o.mode { r.source = s.source }
+        // Highlights and the base curve only look the same in the same rendering.
+        if s.isPositive, r.isPositive, o.exposure || o.paper || !target.isPositive { r.toneSpace = s.toneSpace }
         if o.orientation {
             r.geometry.quarterTurns = s.geometry.quarterTurns
             r.geometry.flipHorizontal = s.geometry.flipHorizontal
@@ -890,12 +895,13 @@ final class AppModel {
         var showBefore: Bool
         var showReference: Bool
         var tool: EditTool
+        var output: ExportSettings.Format
     }
 
     var histogramKey: HistogramKey {
         HistogramKey(decodeID: currentDecode?.id, recipe: recipe.rendering, showNegative: showNegative,
                      showBefore: showBefore, showReference: showReferenceFlash && referenceImage != nil,
-                     tool: tool)
+                     tool: tool, output: exportSettings.format)
     }
 
     func updateHistogram() {
@@ -1496,13 +1502,29 @@ final class AppModel {
         refreshInversion()
     }
 
+    /// Positive frames of the roll on the other rendering than the open one.
+    var otherToneSpaceCount: Int {
+        let space = recipe.toneSpace
+        return recipes.values.filter { $0.isPositive && $0.toneSpace != space }.count
+    }
+
+    /// Use this frame's positive rendering (Rec. 2020 or the old sRGB one) for the whole roll.
+    func useToneSpaceForRoll() {
+        let space = recipe.toneSpace
+        var all = recipes
+        for (u, r) in all where r.isPositive && r.toneSpace != space { all[u]?.toneSpace = space }
+        recipes = all
+    }
+
     /// The base look comes with the mode: switching to positive turns on the digital base curve
     /// (unless a curve is already set up); switching back removes it if it is untouched.
     nonisolated static func switched(_ r: EditRecipe, to kind: SourceKind) -> EditRecipe {
         var r = r
+        let wasNegative = !r.isPositive
         r.source = kind
         switch kind {
         case .positive:
+            if wasNegative { r.toneSpace = .rec2020 }       // no positive look to keep
             if !r.paper.enabled { r.paper = .digital }
         case .negative:
             if r.paper == .digital || r.paper.curve == .agx { r.paper = Paper() }   // AgX is positive-only
@@ -1820,13 +1842,15 @@ final class AppModel {
         var recipe: EditRecipe
         var rollBase: SIMD3<Float>?
         var analysis: RollAnalysis?
+        var output: ExportSettings.Format
     }
 
     var referenceKey: ReferenceKey? {
         guard let url = referenceURL, let r = recipes[url] else { return nil }
         return ReferenceKey(url: url, decode: rollDecode.forFrame(r), recipe: r.rendering,
                             rollBase: rollBaseRGB(for: r),
-                            analysis: rollAnalysis(for: r))
+                            analysis: rollAnalysis(for: r),
+                            output: exportSettings.format)
     }
 
     /// Pin the selected frame as the roll's reference (⇧R).
@@ -1887,7 +1911,8 @@ final class AppModel {
         let framed = Pipeline.framed(linear, r)
         // No sharpening: the reference flash is for comparing colour and tone, and this decode's
         // scale isn't known here.
-        let positive = Pipeline.positive(framed, r, detailScale: 0, sourceSize: linear.extent.size)
+        let positive = Pipeline.positive(framed, r, detailScale: 0, sourceSize: linear.extent.size,
+                                         output: key.output)
         guard let cg = RenderEngine.previewContext.createCGImage(
             positive, from: positive.extent, format: .RGBAh,
             colorSpace: RenderEngine.workingSpace, deferred: false) else { return }
@@ -2170,7 +2195,7 @@ extension AppModel {
         var r = recipe
         r.tone.levels.master = ChannelLevels()
         let toned = Pipeline.toned(Pipeline.inverted(Pipeline.framed(decode.image, r), r),
-                                   r.tone, r.paper)
+                                   r.tone, r.paper, wide: r.isWide)
         guard let pts = Analyzer.autoLevels(toned) else { return }
         // Endpoints are measured in the master's INPUT space, so each is independent of the other.
         if black { recipe.tone.levels.master.black = min(max(pts.black, -0.2), 0.6) }

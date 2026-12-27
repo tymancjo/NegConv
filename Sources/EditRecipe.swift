@@ -500,7 +500,12 @@ struct EditRecipe: Codable, Equatable {
     var rawWhiteBalance: RawWhiteBalance? = nil
     /// Positive frames: RAW-decoder noise reduction (ignored for negatives).
     var denoise = Denoise()
+    /// Positive frames: primaries the base curve and the colour mixer work in. Rec. 2020 comes
+    /// with the 1.5 highlight roll-off and gamut fit; sRGB is the rendering up to 1.4.
+    var toneSpace: InversionSpace = .rec2020
 
+    /// Rendered with the 1.5 positive pipeline.
+    var isWide: Bool { isPositive && toneSpace == .rec2020 }
     var isPositive: Bool { source == .positive }
     /// Can be rendered as a finished picture: a positive always, a negative once it has a base.
     var isRenderable: Bool { isPositive || inversion.isReady }
@@ -605,7 +610,10 @@ extension EditRecipe {
                   meta: c.value(.meta, d.meta),
                   source: c.value(.source, d.source),
                   rawWhiteBalance: c.value(.rawWhiteBalance, d.rawWhiteBalance),
-                  denoise: c.value(.denoise, d.denoise))
+                  denoise: c.value(.denoise, d.denoise),
+                  toneSpace: c.value(.toneSpace, InversionSpace.srgb))      // before 1.5
+        // Written before 1.5 but never edited (e.g. by Set Whole Roll to Positive): no look to keep.
+        if isPositive, !c.contains(.toneSpace), isUntouched { toneSpace = .rec2020 }
     }
 }
 
@@ -669,6 +677,16 @@ extension EditRecipe {
         var r = AppModel.switched(EditRecipe(), to: source)
         r.meta = meta
         return r
+    }
+
+    /// No adjustment made. Ignores the inversion (its points are measured automatically) and the
+    /// rendering version.
+    var isUntouched: Bool {
+        var a = rendering, b = fresh.rendering
+        a.inversion = Inversion(); b.inversion = Inversion()
+        a.version = 0; b.version = 0
+        a.toneSpace = .rec2020; b.toneSpace = .rec2020
+        return a == b
     }
 
     /// "Before" for the before/after view: the plain inversion (for a positive: the decode with

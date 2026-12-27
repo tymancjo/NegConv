@@ -263,6 +263,7 @@ enum HelpContent {
         ]),
         HelpStep(title: "Digital photos (Positive mode)", body: [
             "For ordinary digital RAWs: pick **Positive** at the top of the inspector, or **Roll ▸ Set Whole Roll to Positive**. No film base, no inversion.",
+            "New and unedited photos use the **Rec. 2020** colour space (Base Curve section): Highlights at −100 brings everything the sensor recorded back below white, at any exposure, and colours are fitted softly into the export's colour space. Photos edited before 1.5 stay on **sRGB (old)** and keep their look; switch them there, or **Use for Whole Roll**.",
             "**RAW White Balance**: as shot from the camera, adjustable in Kelvin / tint (presets, **As Shot**). **Base Curve** (the Paper section) gives the default look — tweak or Reset. Everything else works as for negatives; exports keep the camera's EXIF."
         ])
     ]

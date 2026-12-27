@@ -190,7 +190,7 @@ enum ThumbnailRenderer {
                                                  roll: i.analysis)
         else { return nil }
         return render(Pipeline.positive(Pipeline.framed(linear, r), r, detailScale: 0,
-                                                  sourceSize: linear.extent.size))
+                                                  sourceSize: linear.extent.size, output: .jpeg))
     }
 
     /// Downsize in linear light (Lanczos), then encode once to 8-bit sRGB for display.

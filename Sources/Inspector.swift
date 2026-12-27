@@ -136,7 +136,9 @@ struct ExposureSection: View {
         } header: {
             InspectorHeader("Exposure & White Balance")
         } footer: {
-            Text(model.recipe.isPositive
+            Text(model.recipe.isWide
+                 ? "Linear-light gain, applied before the base curve. Highlights at −100 brings everything the sensor recorded back below white, at any exposure; Shadows and brighter Highlights shift by up to 1.5 EV. Both judge local brightness, so texture inside a sky or shadow keeps its contrast. Temperature and Tint here are fine trims on top of the RAW white balance above."
+                 : model.recipe.isPositive
                  ? "Linear-light gain, applied before the base curve. Highlights / Shadows shift bright / dark areas by up to ±1.5 EV, judged on local brightness, so texture inside a sky or shadow keeps its contrast. Temperature and Tint here are fine trims on top of the RAW white balance above."
                  : "Linear-light gain, applied before the paper curve. Highlights / Shadows shift bright / dark areas by up to ±1.5 EV, judged on local brightness, so texture inside a sky or shadow keeps its contrast.")
                 .font(.caption)
@@ -335,6 +337,15 @@ struct PaperSection: View {
                         ForEach(BaseCurve.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
+
+                    Picker("Colour space", selection: $model.recipe.toneSpace) {
+                        ForEach(InversionSpace.allCases.reversed()) { Text($0.label).tag($0) }
+                    }
+                    .help("Rec. 2020: wide gamut, stronger highlight recovery, and colours fitted softly into the export's colour space. sRGB is how NegConv worked before 1.5; photos edited then stay on it.")
+                    if model.otherToneSpaceCount > 0 {
+                        Button("Use for Whole Roll (\(model.otherToneSpaceCount) other frames)") { model.useToneSpaceForRoll() }
+                            .help("Switch every positive frame of the roll to this colour space. Edited frames change their look.")
+                    }
                 }
 
                 PaperCurveView(paper: paper)

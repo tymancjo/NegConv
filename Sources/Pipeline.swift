@@ -147,7 +147,7 @@ enum Pipeline {
     // MARK: Tone
 
     /// Exposure/WB gain → highlights/shadows → optional paper (base) curve → levels, in one kernel.
-    static func toned(_ image: CIImage, _ t: Tone, _ p: Paper = Paper()) -> CIImage {
+    static func toned(_ image: CIImage, _ t: Tone, _ p: Paper = Paper(), wide: Bool = false) -> CIImage {
         guard t != Tone() || p.enabled else { return image }
         let l = t.levels
         func v3(_ a: Float, _ b: Float, _ c: Float) -> CIVector {
@@ -170,8 +170,18 @@ enum Pipeline {
             CIVector(x: CGFloat(t.highlights), y: CGFloat(t.shadows)),
             CIVector(x: CGFloat(cdl.slope.x), y: CGFloat(cdl.slope.y), z: CGFloat(cdl.slope.z),
                      w: CGFloat(cdl.offset)),
-            CIVector(x: CGFloat(cdl.power), y: CGFloat(cdl.saturation))
+            CIVector(x: CGFloat(cdl.power), y: CGFloat(cdl.saturation)),
+            CIVector(x: wide ? 1 : 0, y: CGFloat(highlightSlope(gain: g) - 1))
         ]) ?? image
+    }
+
+    /// Slope of the new highlight roll-off at −100, above mid-grey (EV out per EV in): sensor
+    /// white (≈ 1.0 in the decode, so its place follows from the exposure alone, no measuring)
+    /// comes down to +1 EV, which the base curve shows well clear of white (≈ 60 % linear). Never gentler than for
+    /// an unchanged exposure, so the slider also works on darkened frames.
+    static func highlightSlope(gain: SIMD3<Float>) -> Float {
+        let y = max(simd_dot(gain, SIMD3<Float>(0.2126, 0.7152, 0.0722)), 1e-4)
+        return 1 / max(log2f(y / 0.18), 2.5)
     }
 
     /// Size of the local Highlights / Shadows brightness map: Gaussian σ as a fraction of the
@@ -221,7 +231,7 @@ enum Pipeline {
 
     // MARK: Colour mixer
 
-    static func colorMixed(_ image: CIImage, _ m: ColorMix) -> CIImage {
+    static func colorMixed(_ image: CIImage, _ m: ColorMix, wide: Bool = false) -> CIImage {
         guard !m.isIdentity else { return image }
         let m = m.sanitized
         func v4(_ a: [Float], _ o: Int) -> CIVector {
@@ -231,7 +241,7 @@ enum Pipeline {
             image,
             v4(m.hue, 0), v4(m.hue, 4),
             v4(m.saturation, 0), v4(m.saturation, 4),
-            v4(m.luminance, 0), v4(m.luminance, 4)
+            v4(m.luminance, 0), v4(m.luminance, 4), NSNumber(value: wide ? 1 : 0)
         ]) ?? image
     }
 
@@ -274,16 +284,44 @@ enum Pipeline {
     /// Local adjustment layers (when `sourceSize` is given — the size of the decode `framed` was
     /// made from, needed to place source-space masks): their gain right after the inversion, in
     /// linear light before the paper curve; their saturation after presence.
+    ///
+    /// Wide-gamut frames (`EditRecipe.isWide`) end with a soft fit into the colour space of
+    /// `output`, so the preview shows what that export will contain.
     static func positive(_ framed: CIImage, _ r: EditRecipe, detailScale: CGFloat,
-                         sourceSize: CGSize? = nil) -> CIImage {
+                         sourceSize: CGSize? = nil, output: ExportSettings.Format) -> CIImage {
         let masks = activeLayerMasks(r.layers, extent: framed.extent,
                                      space: sourceSize.map { LayerSpace(geometry: r.geometry, sourceSize: $0) })
         let exposed = locallyExposed(inverted(framed, r), masks)
         let toned = locallySaturated(
-            presenced(colorMixed(curved(toned(exposed, r.tone, r.paper), r.curves), r.color), r.presence),
+            presenced(colorMixed(curved(toned(exposed, r.tone, r.paper, wide: r.isWide), r.curves),
+                                 r.color, wide: r.isWide), r.presence),
             masks)
             .cropped(to: framed.extent)     // nothing outside the frame, ever
-        return sharpened(toned, r.sharpen, detailScale: detailScale)
+        let sharp = sharpened(toned, r.sharpen, detailScale: detailScale)
+        return r.isWide ? gamutFitted(sharp, to: output) : sharp
+    }
+
+    // MARK: Output gamut
+
+    /// Linear sRGB → linear output primaries, as rows (all D65).
+    private static func outputRows(_ format: ExportSettings.Format) -> [SIMD3<Float>] {
+        switch format {
+        case .tiff16: [SIMD3(0.7152, 0.2848, 0), SIMD3(0, 1, 0), SIMD3(0, 0.0412, 0.9588)]   // Adobe RGB
+        case .jpeg: [SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)]
+        }
+    }
+
+    static func gamutFitted(_ image: CIImage, to format: ExportSettings.Format) -> CIImage {
+        let m = simd_float3x3(rows: outputRows(format)), inv = m.inverse
+        func rows(_ m: simd_float3x3) -> [CIVector] {
+            let t = m.transpose
+            return [t.columns.0, t.columns.1, t.columns.2].map {
+                CIVector(x: CGFloat($0.x), y: CGFloat($0.y), z: CGFloat($0.z))
+            }
+        }
+        let yw = SIMD3<Float>(0.2126, 0.7152, 0.0722) * inv        // luminance of the output primaries
+        return Kernels.gamutFit.apply(extent: image.extent, arguments: [image] + rows(m) + rows(inv)
+            + [CIVector(x: CGFloat(yw.x), y: CGFloat(yw.y), z: CGFloat(yw.z))]) ?? image
     }
 
     // MARK: Clipping overlay
@@ -411,6 +449,7 @@ enum Kernels {
     static let presence: CIColorKernel = load("negPresence")
     static let curves: CIKernel = loadGeneral("negCurves")
     static let clip: CIColorKernel = load("negClip")
+    static let gamutFit: CIColorKernel = load("negGamutFit")
     static let sharpLuma: CIColorKernel = load("negSharpLuma")
     static let sharpen: CIColorKernel = load("negSharpen")
     static let layerMask: CIColorKernel = load("negLayerMask")

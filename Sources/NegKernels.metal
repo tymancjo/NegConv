@@ -102,6 +102,26 @@ static inline float3 agxTone(float3 lin, float4 slopeOffset, float2 powSat) {
     return spow(y, float3(2.2));
 }
 
+/// Linear sRGB ↔ linear Rec. 2020 (both D65; rows sum to 1, so neutrals stay neutral).
+static inline float3 srgbTo2020(float3 c) {
+    return float3(dot(float3(0.627403896, 0.329283038, 0.043313066), c),
+                  dot(float3(0.069097289, 0.919540395, 0.011362316), c),
+                  dot(float3(0.016391439, 0.088013308, 0.895595253), c));
+}
+static inline float3 rec2020ToSRGB(float3 c) {
+    return float3(dot(float3(1.660491002, -0.587641139, -0.072849863), c),
+                  dot(float3(-0.124550475, 1.132899897, -0.008349422), c),
+                  dot(float3(-0.018150763, -0.100578898, 1.118729661), c));
+}
+
+/// The parametric print / base curve (see negTone, step 2). Input offset w in ln units.
+static inline float3 filmicTone(float3 lin, float4 paper, float2 soft) {
+    float3 x = log(max(lin, float3(1.0e-6)) / 0.18) + paper.w;
+    float3 y = paper.y * x + log(0.18);
+    float3 y1 = -soft.x * softplus(-y / soft.x);                      // shoulder → paper white
+    return exp(paper.z + soft.y * softplus((y1 - paper.z) / soft.y)); // toe → paper black
+}
+
 extern "C" {
 namespace coreimage {
 
@@ -155,7 +175,8 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
                float3 cBlack, float3 cWhite, float3 cGamma,
                float3 master /* x = black, y = white, z = gamma */,
                float4 paper, float2 soft, float2 hs /* x = highlights, y = shadows */,
-               float4 agxSlopeOffset, float2 agxPowSat) {
+               float4 agxSlopeOffset, float2 agxPowSat,
+               float2 wide /* x = 1: Rec. 2020 rendering, y = highlight slope − 1 */) {
     float3 lin = unpremul(s) * gain;
     // Highlights / shadows: one exposure change per pixel (same gain on R, G, B, so hue and
     // saturation ratios are kept), weighted by the LOCAL brightness in EV from mid-grey —
@@ -169,20 +190,32 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
         float ev = toneEV(lin);
         float4 g = guide;          // not premultiplied: guide images are opaque
         ev = g.r * ev + g.g;
-        float wh = smoothstep(0.0, 2.5, ev);
+        float dh = 1.5 * hs.x * smoothstep(0.0, 2.5, ev);
+        if (wide.x > 0.5 && hs.x < 0.0) {
+            // New roll-off: above mid-grey the brightness map is compressed with a constant
+            // slope (soft knee, 0.35 EV) chosen in Pipeline.toned so that sensor white lands
+            // clear of display white. An even slope keeps gradients in a bright sky, where a
+            // fixed −1.5 EV shift pushes only part of it back below white.
+            float knee = 0.35;
+            dh = -hs.x * wide.y * knee * softplus(float3(ev / knee)).x;
+        }
         float zs = (ev + 2.5) / 1.8;
         float ws = exp(-zs * zs);
-        lin *= exp2(1.5 * (hs.x * wh + hs.y * ws));
+        lin *= exp2(dh + 1.5 * hs.y * ws);
     }
     if (paper.x > 1.5) {
         // AgX base curve (positive frames); paper.w = same input offset as the filmic curve.
         lin = agxTone(lin * exp(paper.w), agxSlopeOffset, agxPowSat);
+    } else if (paper.x > 0.5 && wide.x > 0.5) {
+        // In Rec. 2020, so colours outside sRGB aren't cut off by the log. Per channel, bright
+        // colours bleach and shift hue (orange → yellow); one factor from the luminance keeps
+        // hue and saturation but looks hard. 40 / 60 of the two; neutrals are identical in both.
+        float3 c = max(srgbTo2020(lin), float3(0.0));
+        float Y = max(dot(c, float3(0.2627, 0.6780, 0.0593)), 1.0e-6);
+        float3 keep = c * (filmicTone(float3(Y), paper, soft).x / Y);
+        lin = rec2020ToSRGB(mix(keep, filmicTone(c, paper, soft), 0.4));
     } else if (paper.x > 0.5) {
-        float3 x = log(max(lin, float3(1.0e-6)) / 0.18) + paper.w;   // w = base-curve offset (ln)
-        float3 y = paper.y * x + log(0.18);
-        float3 y1 = -soft.x * softplus(-y / soft.x);                      // shoulder → paper white
-        float3 yo = paper.z + soft.y * softplus((y1 - paper.z) / soft.y); // toe → paper black
-        lin = exp(yo);
+        lin = filmicTone(lin, paper, soft);
     }
     float3 e = spow(lin, float3(1.0 / 2.2));
     e = (e - cBlack) / max(cWhite - cBlack, float3(1.0e-4));
@@ -199,8 +232,10 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
 /// bands its hue falls between, so there are no seams. Low-saturation pixels are protected
 /// (neutral greys and whites don't shift).
 /// Arguments: hue shift in degrees, saturation and luminance in −1…1; bands 0–3 in *A, 4–7 in *B.
+/// wide = 1: the change is made in Rec. 2020 (HSV can't hold colours outside its primaries);
+/// the bands are still found by sRGB hue, as the picker and the slider names mean them.
 float4 negColorMix(sample_t s, float4 hueA, float4 hueB, float4 satA, float4 satB,
-                   float4 lumA, float4 lumB) {
+                   float4 lumA, float4 lumB, float wide) {
     float3 e = spow(unpremul(s), float3(1.0 / 2.2));
     float3 hsv = rgb2hsv(max(e, float3(0.0)));
 
@@ -220,12 +255,16 @@ float4 negColorMix(sample_t s, float4 hueA, float4 hueB, float4 satA, float4 sat
     float ds = mix(S[i], S[j], t) * w;
     float dl = mix(L[i], L[j], t) * w;
 
+    if (wide > 0.5) {
+        hsv = rgb2hsv(spow(max(srgbTo2020(unpremul(s)), float3(0.0)), float3(1.0 / 2.2)));
+    }
+
     hsv.x = fract(hsv.x + dh / 360.0 + 1.0);
     hsv.y = clamp(hsv.y * (1.0 + ds), 0.0, 1.0);
     hsv.z = hsv.z * (1.0 + 0.5 * dl);
 
-    float3 rgb = hsv2rgb(hsv);
-    return premul(spow(rgb, float3(2.2)), s.a);
+    float3 rgb = spow(hsv2rgb(hsv), float3(2.2));
+    return premul(wide > 0.5 ? rec2020ToSRGB(rgb) : rgb, s.a);
 }
 
 /// Global saturation and vibrance in OkLab: only chroma (a, b) is scaled, lightness L is
@@ -292,6 +331,28 @@ float4 negClip(coreimage::sample_t s, float3 m0, float3 m1, float3 m2, float2 li
     if (!hi && !lo) return s;
     float3 k = (hi && lo) ? float3(1.0, 0.0, 1.0) : (hi ? float3(1.0, 0.0, 0.0) : float3(0.0, 0.25, 1.0));
     return premul(k, s.a);
+}
+
+
+/// Soft fit into the output colour space, for the wide-gamut rendering. A colour outside is
+/// pulled toward the grey of its own luminance (in output primaries: rows o*, back with rows b*,
+/// luminance weights yw) until every channel is within 0…1. The first 80 % of the way from
+/// grey to the gamut edge is untouched, the rest is compressed, so gradients don't break at the
+/// edge and hue holds, where plain clipping would turn orange into yellow.
+float4 negGamutFit(coreimage::sample_t s, float3 o0, float3 o1, float3 o2,
+                   float3 b0, float3 b1, float3 b2, float3 yw) {
+    if (s.a <= 0.0) return s;
+    float3 c = unpremul(s);
+    float3 o = float3(dot(o0, c), dot(o1, c), dot(o2, c));
+    float Y = clamp(dot(yw, o), 0.0, 1.0);
+    float3 d = o - Y;
+    float over = max3(d.r, d.g, d.b) / max(1.0 - Y, 1.0e-4);
+    float under = -min3(d.r, d.g, d.b) / max(Y, 1.0e-4);
+    float x = max(over, under);
+    const float t = 0.8;
+    if (x > t) { d *= (t + (1.0 - t) * tanh(min((x - t) / (1.0 - t), 20.0))) / x; }
+    o = Y + d;
+    return premul(float3(dot(b0, o), dot(b1, o), dot(b2, o)), s.a);
 }
 
 
