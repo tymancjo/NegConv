@@ -176,8 +176,11 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
                float3 master /* x = black, y = white, z = gamma */,
                float4 paper, float2 soft, float2 hs /* x = highlights, y = shadows */,
                float4 agxSlopeOffset, float2 agxPowSat,
-               float2 wide /* x = 1: Rec. 2020 rendering, y = highlight slope − 1 */) {
+               float2 wide /* x = 1: Rec. 2020 rendering, y = highlight slope − 1 */,
+               sample_t local /* layers: Σ mask · (highlights, shadows, contrast) */) {
     float3 lin = unpremul(s) * gain;
+    // Layers add to the global sliders where their mask is, so both use one brightness map.
+    hs = clamp(hs + local.rg, float2(-1.0), float2(1.0));
     // Highlights / shadows: one exposure change per pixel (same gain on R, G, B, so hue and
     // saturation ratios are kept), weighted by the LOCAL brightness in EV from mid-grey —
     // the edge-aware brightness map `base` from the guided filter (see negToneGuide):
@@ -202,6 +205,14 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
         float zs = (ev + 2.5) / 1.8;
         float ws = exp(-zs * zs);
         lin *= exp2(dh + 1.5 * hs.y * ws);
+    }
+    // Layer contrast: slope 2^(0.8 · c) in log light around the scene brightness that the base
+    // curve shows as mid-grey, one gain for R, G, B (colour ratios kept). Before the curve, so
+    // raised highlights still roll off. Constant gain beyond ±5 EV: deep-shadow noise isn't
+    // stretched.
+    if (local.b != 0.0) {
+        float ev = toneEV(lin) + (paper.x > 0.5 ? paper.w * 1.44269504 : 0.0);
+        lin *= exp2(clamp(ev, -5.0, 5.0) * (exp2(0.8 * clamp(local.b, -1.5, 1.5)) - 1.0));
     }
     if (paper.x > 1.5) {
         // AgX base curve (positive frames); paper.w = same input offset as the filmic curve.
@@ -415,6 +426,18 @@ float4 negLayerMask(float4 g0, float4 g1, float4 g2, coreimage::destination dest
 /// (a gain commutes with premultiplication).
 float4 negLocalGain(coreimage::sample_t s, coreimage::sample_t m, float3 dlog) {
     return float4(s.rgb * exp2(m.r * dlog), s.a);
+}
+
+/// Accumulates mask · v (signed, opaque) for negTone's `local` argument.
+float4 negLocalAdd(coreimage::sample_t acc, coreimage::sample_t m, float3 v) {
+    return float4(acc.rgb + m.r * v, 1.0);
+}
+
+/// Blend through a mask on γ 2.2 values, so a soft edge fades evenly to the eye.
+float4 negLocalBlend(coreimage::sample_t base, coreimage::sample_t adjusted, coreimage::sample_t m) {
+    if (base.a <= 0.0) return base;
+    float3 a = spow(unpremul(base), float3(1.0 / 2.2)), b = spow(unpremul(adjusted), float3(1.0 / 2.2));
+    return premul(spow(mix(a, b, m.r), float3(2.2)), base.a);
 }
 
 /// Red tint where the mask is on, for showing the mask.

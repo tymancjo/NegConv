@@ -147,15 +147,16 @@ enum Pipeline {
     // MARK: Tone
 
     /// Exposure/WB gain → highlights/shadows → optional paper (base) curve → levels, in one kernel.
-    static func toned(_ image: CIImage, _ t: Tone, _ p: Paper = Paper(), wide: Bool = false) -> CIImage {
-        guard t != Tone() || p.enabled else { return image }
+    static func toned(_ image: CIImage, _ t: Tone, _ p: Paper = Paper(), wide: Bool = false,
+                      local: CIImage? = nil) -> CIImage {
+        guard t != Tone() || p.enabled || local != nil else { return image }
         let l = t.levels
         func v3(_ a: Float, _ b: Float, _ c: Float) -> CIVector {
             CIVector(x: CGFloat(a), y: CGFloat(b), z: CGFloat(c))
         }
         let g = t.gain
         let cdl = p.look.cdl
-        let guide = (t.highlights != 0 || t.shadows != 0) ? toneGuide(image, gain: g) : identityGuide(image.extent)
+        let guide = (t.highlights != 0 || t.shadows != 0 || local != nil) ? toneGuide(image, gain: g) : identityGuide(image.extent)
         return Kernels.tone.apply(extent: image.extent, arguments: [
             image,
             guide,
@@ -171,7 +172,8 @@ enum Pipeline {
             CIVector(x: CGFloat(cdl.slope.x), y: CGFloat(cdl.slope.y), z: CGFloat(cdl.slope.z),
                      w: CGFloat(cdl.offset)),
             CIVector(x: CGFloat(cdl.power), y: CGFloat(cdl.saturation)),
-            CIVector(x: wide ? 1 : 0, y: CGFloat(highlightSlope(gain: g) - 1))
+            CIVector(x: wide ? 1 : 0, y: CGFloat(highlightSlope(gain: g) - 1)),
+            local ?? CIImage(color: .black).cropped(to: image.extent)
         ]) ?? image
     }
 
@@ -283,7 +285,8 @@ enum Pipeline {
     ///
     /// Local adjustment layers (when `sourceSize` is given — the size of the decode `framed` was
     /// made from, needed to place source-space masks): their gain right after the inversion, in
-    /// linear light before the paper curve; their saturation after presence.
+    /// linear light before the paper curve; their highlights / shadows / contrast inside the tone
+    /// stage; their curves after the global ones; their saturation after presence.
     ///
     /// Wide-gamut frames (`EditRecipe.isWide`) end with a soft fit into the colour space of
     /// `output`, so the preview shows what that export will contain.
@@ -293,7 +296,9 @@ enum Pipeline {
                                      space: sourceSize.map { LayerSpace(geometry: r.geometry, sourceSize: $0) })
         let exposed = locallyExposed(inverted(framed, r), masks)
         let toned = locallySaturated(
-            presenced(colorMixed(curved(toned(exposed, r.tone, r.paper, wide: r.isWide), r.curves),
+            presenced(colorMixed(locallyCurved(curved(toned(exposed, r.tone, r.paper, wide: r.isWide,
+                                                                local: localTone(masks, extent: framed.extent)),
+                                                          r.curves), masks),
                                  r.color, wide: r.isWide), r.presence),
             masks)
             .cropped(to: framed.extent)     // nothing outside the frame, ever
@@ -454,6 +459,8 @@ enum Kernels {
     static let sharpen: CIColorKernel = load("negSharpen")
     static let layerMask: CIColorKernel = load("negLayerMask")
     static let localGain: CIColorKernel = load("negLocalGain")
+    static let localAdd: CIColorKernel = load("negLocalAdd")
+    static let localBlend: CIColorKernel = load("negLocalBlend")
     static let maskOverlay: CIColorKernel = load("negMaskOverlay")
 
     private static func loadGeneral(_ name: String) -> CIKernel {

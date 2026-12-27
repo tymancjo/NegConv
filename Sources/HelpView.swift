@@ -231,7 +231,7 @@ enum HelpContent {
         ]),
         HelpStep(title: "Layers (local adjustments)", body: [
             "Burning and dodging under the enlarger — e.g. the graduated ND you didn't have on the camera. **+ Gradient**: drag ● (full effect) and ○ (fade end) on the image; ◆ or the dashed midline moves it. **+ Radial**: ◆ move, ● size & angle, ○ width, Feather; **Outside** for a vignette.",
-            "Per layer: Exposure, Temperature, Tint, Saturation, Opacity. **M** shows the mask in red, ⌫ deletes the layer, Return leaves the tool. Applied in linear light before the paper curve, so a burned-in sky rolls off naturally. Masks stay on the film when you rotate or re-crop; paste them with the **Layers** option of ⇧⌘V."
+            "Per layer: Exposure, Contrast, Highlights, Shadows, Temperature, Tint, Saturation, its own Curve (end points = black / white levels), Opacity. **M** shows the mask in red, ⌫ deletes the layer, Return leaves the tool. Applied in linear light before the paper curve, so a burned-in sky rolls off naturally. Masks stay on the film when you rotate or re-crop; paste them with the **Layers** option of ⇧⌘V."
         ]),
         HelpStep(title: "Paper (optional)", body: [
             "Turn on **Print on paper** for a print look. Grade (Soft / Normal / Hard) sets contrast around mid-grey; highlights roll off instead of clipping; Surface / Paper black sets how deep the blacks go (matte = lifted). Brightness stays on Exposure."

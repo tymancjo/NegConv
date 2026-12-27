@@ -31,6 +31,8 @@ struct LayerMask: Codable, Equatable {
 /// in linear scene light, before the paper curve and levels — the digital equivalent of
 /// burning/dodging and colour filtration under the enlarger. Highlights pushed up or down
 /// therefore roll off through the same paper curve as the rest of the print.
+/// Highlights, shadows and contrast work in the tone stage, still before the curve; the layer's
+/// own tone curve comes after the global one and is faded in through the mask.
 /// Saturation is applied later, on the finished colours (OkLab chroma, like Presence).
 struct AdjustLayer: Codable, Equatable, Identifiable {
     var id = UUID()
@@ -42,6 +44,11 @@ struct AdjustLayer: Codable, Equatable, Identifiable {
     var temperature: Float = 0
     var tint: Float = 0
     var saturation: Float = 0
+    /// −1…1 each; highlights / shadows add to the global sliders inside the mask.
+    var highlights: Float = 0
+    var shadows: Float = 0
+    var contrast: Float = 0
+    var curves = Curves()
 
     /// log2 per-channel gain (same maths as the global exposure/WB).
     var logGain: SIMD3<Float> {
@@ -49,10 +56,11 @@ struct AdjustLayer: Codable, Equatable, Identifiable {
         return SIMD3(log2f(g.x), log2f(g.y), log2f(g.z))
     }
     var hasGain: Bool { exposureEV != 0 || temperature != 0 || tint != 0 }
-    var isActive: Bool { enabled && opacity > 0 && (hasGain || saturation != 0) }
+    var hasTone: Bool { highlights != 0 || shadows != 0 || contrast != 0 }
+    var isActive: Bool { enabled && opacity > 0 && !adjustmentsAreDefault }
 
     var adjustmentsAreDefault: Bool {
-        exposureEV == 0 && temperature == 0 && tint == 0 && saturation == 0
+        !hasGain && !hasTone && saturation == 0 && curves.isIdentity
     }
 }
 
@@ -81,7 +89,16 @@ extension AdjustLayer {
                   exposureEV: (try? c.decodeIfPresent(Float.self, forKey: .exposureEV)) ?? d.exposureEV,
                   temperature: (try? c.decodeIfPresent(Float.self, forKey: .temperature)) ?? d.temperature,
                   tint: (try? c.decodeIfPresent(Float.self, forKey: .tint)) ?? d.tint,
-                  saturation: (try? c.decodeIfPresent(Float.self, forKey: .saturation)) ?? d.saturation)
+                  saturation: (try? c.decodeIfPresent(Float.self, forKey: .saturation)) ?? d.saturation,
+                  highlights: (try? c.decodeIfPresent(Float.self, forKey: .highlights)) ?? d.highlights,
+                  shadows: (try? c.decodeIfPresent(Float.self, forKey: .shadows)) ?? d.shadows,
+                  contrast: (try? c.decodeIfPresent(Float.self, forKey: .contrast)) ?? d.contrast,
+                  curves: (try? c.decodeIfPresent(Curves.self, forKey: .curves)) ?? d.curves)
+    }
+
+    /// Every adjustment back to zero; name, mask and on/off stay.
+    mutating func resetAdjustments() {
+        self = AdjustLayer(id: id, name: name, enabled: enabled, mask: mask)
     }
 }
 
@@ -153,6 +170,28 @@ extension Pipeline {
             out = Kernels.localGain.apply(extent: out.extent, arguments: [
                 out, m, CIVector(x: CGFloat(g.x), y: CGFloat(g.y), z: CGFloat(g.z))
             ]) ?? out
+        }
+        return out
+    }
+
+    /// Sum of the layers' highlights / shadows / contrast (R, G, B), each through its mask, for
+    /// the tone stage. nil when no layer uses them.
+    static func localTone(_ masks: [(AdjustLayer, CIImage)], extent: CGRect) -> CIImage? {
+        var out: CIImage?
+        for (l, m) in masks where l.hasTone {
+            out = Kernels.localAdd.apply(extent: extent, arguments: [
+                out ?? CIImage(color: .black).cropped(to: extent), m,
+                CIVector(x: CGFloat(l.highlights), y: CGFloat(l.shadows), z: CGFloat(l.contrast))
+            ]) ?? out
+        }
+        return out
+    }
+
+    /// Layer tone curves, in order, each blended in through its mask.
+    static func locallyCurved(_ image: CIImage, _ masks: [(AdjustLayer, CIImage)]) -> CIImage {
+        var out = image
+        for (l, m) in masks where !l.curves.isIdentity {
+            out = Kernels.localBlend.apply(extent: out.extent, arguments: [out, curved(out, l.curves), m]) ?? out
         }
         return out
     }

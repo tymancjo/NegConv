@@ -3,6 +3,7 @@ import SwiftUI
 /// Inspector: local adjustment layers (graduated and radial masks).
 struct LayersSection: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("layerCurveExpanded") private var curveExpanded = false
 
     var body: some View {
         @Bindable var model = model
@@ -39,7 +40,7 @@ struct LayersSection: View {
         } header: {
             InspectorHeader("Layers")
         } footer: {
-            Text("Local exposure and colour, like burning, dodging and filtering under the enlarger. Applied in linear light before the paper curve, so burned-in skies roll off naturally. M shows the mask.")
+            Text("Local exposure and colour, like burning, dodging and filtering under the enlarger. Applied in linear light before the paper curve, so burned-in skies roll off naturally. Highlights and Shadows add to the global sliders; the layer curve comes after the global curves, and its end points work as black and white levels. M shows the mask.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -77,9 +78,21 @@ struct LayersSection: View {
     private func summary(_ l: AdjustLayer) -> String {
         var parts: [String] = []
         if l.exposureEV != 0 { parts.append(String(format: "%+.2f EV", l.exposureEV)) }
+        if l.hasTone { parts.append("Tone") }
+        if !l.curves.isIdentity { parts.append("Curve") }
         if l.temperature != 0 || l.tint != 0 { parts.append("WB") }
         if l.saturation != 0 { parts.append(String(format: "Sat %+.0f", l.saturation * 100)) }
         return parts.joined(separator: " · ")
+    }
+
+    /// By id, not index: the graph may outlive its layer for a moment when that is deleted.
+    private func layerCurves(_ id: UUID) -> Binding<Curves> {
+        Binding(get: { model.recipe.layers.first { $0.id == id }?.curves ?? Curves() },
+                set: { c in
+                    if let i = model.recipe.layers.firstIndex(where: { $0.id == id }) {
+                        model.recipe.layers[i].curves = c
+                    }
+                })
     }
 
     @ViewBuilder
@@ -90,12 +103,29 @@ struct LayersSection: View {
         TextField("Name", text: $model.recipe.layers[i].name)
         ValueSlider(title: "Exposure", value: $model.recipe.layers[i].exposureEV,
                     range: -3...3, format: "%+.2f EV", defaultValue: 0)
+        ValueSlider(title: "Contrast", value: $model.recipe.layers[i].contrast,
+                    range: -1...1, format: "", scale: 100, defaultValue: 0)
+        ValueSlider(title: "Highlights", value: $model.recipe.layers[i].highlights,
+                    range: -1...1, format: "", scale: 100, defaultValue: 0)
+        ValueSlider(title: "Shadows", value: $model.recipe.layers[i].shadows,
+                    range: -1...1, format: "", scale: 100, defaultValue: 0)
         ValueSlider(title: "Temperature", value: $model.recipe.layers[i].temperature,
                     range: -1...1, format: "%+.2f", scale: 100, defaultValue: 0)
         ValueSlider(title: "Tint", value: $model.recipe.layers[i].tint,
                     range: -1...1, format: "%+.2f", scale: 100, defaultValue: 0)
         ValueSlider(title: "Saturation", value: $model.recipe.layers[i].saturation,
                     range: -1...1, format: "", scale: 100, defaultValue: 0)
+        DisclosureGroup(isExpanded: $curveExpanded) {
+            CurveControls(curves: layerCurves(layer.id), histogram: model.histogram)
+                .id(layer.id)
+        } label: {
+            HStack {
+                Text("Curve")
+                if !layer.curves.isIdentity {
+                    Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                }
+            }
+        }
         ValueSlider(title: "Opacity", value: $model.recipe.layers[i].opacity,
                     range: 0...1, format: "", scale: 100, defaultValue: 1, scaledFormat: "%.0f %%")
         if layer.mask.kind == .radial {
@@ -119,7 +149,7 @@ struct LayersSection: View {
             Spacer()
             Button("Reset") {
                 model.updateSelectedLayer { l in
-                    l.exposureEV = 0; l.temperature = 0; l.tint = 0; l.saturation = 0; l.opacity = 1
+                    l.resetAdjustments()
                 }
             }
             .disabled(layer.adjustmentsAreDefault && layer.opacity == 1)

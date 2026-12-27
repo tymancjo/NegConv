@@ -5,56 +5,12 @@ import SwiftUI
 
 struct CurvesSection: View {
     @Environment(AppModel.self) private var model
-    @State private var channel = 0          // 0 = RGB master, 1…3 = R, G, B
-    @State private var selected: Int?
 
     var body: some View {
-        let points = model.recipe.curves[channel]
+        @Bindable var model = model
 
         Section {
-            Picker("Channel", selection: $channel) {
-                Text("RGB").tag(0)
-                Text("R").tag(1)
-                Text("G").tag(2)
-                Text("B").tag(3)
-            }
-            .pickerStyle(.segmented)
-            .onChange(of: channel) { selected = nil }
-
-            CurveEditor(points: Binding(get: { model.recipe.curves[channel] },
-                                        set: { model.recipe.curves[channel] = $0 }),
-                        channel: channel,
-                        others: model.recipe.curves,
-                        histogram: model.histogram,
-                        selected: $selected)
-                .aspectRatio(1, contentMode: .fit)
-                .padding(.vertical, 4)
-
-            HStack {
-                if let i = selected, i < points.count {
-                    Text("In \(Int((points[i].x * 255).rounded()))  ·  Out \(Int((points[i].y * 255).rounded()))")
-                        .font(.callout).monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    if i > 0 && i < points.count - 1 {
-                        Button { deleteSelected() } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless)
-                            .help("Remove this point")
-                    }
-                } else {
-                    Text("\(points.count) points").font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Reset Channel") {
-                    model.recipe.curves[channel] = Curves.identityPoints
-                    selected = nil
-                }
-                .disabled(Curves.isIdentity(points))
-                Button("Reset All") {
-                    model.recipe.curves = Curves()
-                    selected = nil
-                }
-                .disabled(model.recipe.curves.isIdentity)
-            }
+            CurveControls(curves: $model.recipe.curves, histogram: model.histogram)
         } header: {
             InspectorHeader("Curves")
         } footer: {
@@ -64,13 +20,68 @@ struct CurvesSection: View {
         }
         .disabled(!model.recipe.isRenderable)
     }
+}
+
+/// Channel picker, graph and reset buttons for one set of curves (the frame's or a layer's).
+struct CurveControls: View {
+    @Binding var curves: Curves
+    let histogram: Histogram?
+    @State private var channel = 0          // 0 = RGB master, 1…3 = R, G, B
+    @State private var selected: Int?
+
+    var body: some View {
+        let points = curves[channel]
+
+        Picker("Channel", selection: $channel) {
+            Text("RGB").tag(0)
+            Text("R").tag(1)
+            Text("G").tag(2)
+            Text("B").tag(3)
+        }
+        .pickerStyle(.segmented)
+        .onChange(of: channel) { selected = nil }
+
+        CurveEditor(points: $curves[channel],
+                    channel: channel,
+                    others: curves,
+                    histogram: histogram,
+                    selected: $selected)
+            .aspectRatio(1, contentMode: .fit)
+            .padding(.vertical, 4)
+
+        HStack {
+            if let i = selected, i < points.count {
+                Text("In \(Int((points[i].x * 255).rounded()))  ·  Out \(Int((points[i].y * 255).rounded()))")
+                    .font(.callout).monospacedDigit()
+                    .foregroundStyle(.secondary)
+                if i > 0 && i < points.count - 1 {
+                    Button { deleteSelected() } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless)
+                        .help("Remove this point")
+                }
+            } else {
+                Text("\(points.count) points").font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Reset Channel") {
+                curves[channel] = Curves.identityPoints
+                selected = nil
+            }
+            .disabled(Curves.isIdentity(points))
+            Button("Reset All") {
+                curves = Curves()
+                selected = nil
+            }
+            .disabled(curves.isIdentity)
+        }
+    }
 
     private func deleteSelected() {
         guard let i = selected else { return }
-        var p = model.recipe.curves[channel]
+        var p = curves[channel]
         guard i > 0, i < p.count - 1 else { return }
         p.remove(at: i)
-        model.recipe.curves[channel] = p
+        curves[channel] = p
         selected = nil
     }
 }

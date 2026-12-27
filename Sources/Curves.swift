@@ -138,12 +138,12 @@ enum CurveLUT {
     }
 
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var cached: (curves: Curves, image: CIImage)?
+    nonisolated(unsafe) private static var cache: [(curves: Curves, image: CIImage)] = []
 
-    /// LUT image for `c`, cached for the last curves value (rebuilt only when points change).
+    /// LUT image for `c`; the last few are kept (the frame's curves plus those of its layers).
     static func image(_ c: Curves) -> CIImage {
         lock.lock(); defer { lock.unlock() }
-        if let hit = cached, hit.curves == c { return hit.image }
+        if let hit = cache.first(where: { $0.curves == c }) { return hit.image }
         var data = [Float](repeating: 1, count: size * 4)
         for (i, v) in table(c).enumerated() {
             data[i * 4] = v.x; data[i * 4 + 1] = v.y; data[i * 4 + 2] = v.z
@@ -152,7 +152,8 @@ enum CurveLUT {
         // No colour space: the table holds plain numbers and must not be colour-managed.
         let img = CIImage(bitmapData: bytes, bytesPerRow: size * 16,
                           size: CGSize(width: size, height: 1), format: .RGBAf, colorSpace: nil)
-        cached = (c, img)
+        cache.insert((c, img), at: 0)
+        if cache.count > 12 { cache.removeLast() }
         return img
     }
 }
