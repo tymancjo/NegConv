@@ -27,6 +27,9 @@ struct NegConvApp: App {
                 Button("Export Roll — \(model.exportSettings.summary)") { model.exportRoll() }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                     .disabled(model.isExporting || model.files.isEmpty)
+                Button("Export Picks — \(model.exportSettings.summary)") { model.exportPicks() }
+                    .keyboardShortcut("e", modifiers: [.command, .option, .shift])
+                    .disabled(model.isExporting || model.exportablePickCount == 0)
                 Button("Roll Info…") { model.isRollInfoShown = true }
                     .keyboardShortcut("i")
                     .disabled(model.folderURL == nil)
@@ -48,6 +51,7 @@ struct NegConvApp: App {
                 RetagMenuButton()
             }
             CommandGroup(after: .sidebar) {
+                SurroundPicker()
                 ColouredInspectorToggle()
             }
             CommandGroup(before: .sidebar) {
@@ -110,6 +114,13 @@ struct NegConvApp: App {
                 Divider()
                 Button(model.actualSize ? "Zoom to Fit" : "Actual Size (100 %)") { model.toggleActualSize() }
                     .keyboardShortcut("1")
+                Button("Zoom In (+)") { model.stepView(1) }
+                Button("Zoom Out (−)") { model.stepView(-1) }
+                Divider()
+                Button(model.selection.map(model.isPicked) == true ? "Unpick Frame (P)" : "Pick Frame (P)") {
+                    if let s = model.selection { model.togglePicked(s) }
+                }
+                .disabled(model.selection == nil)
                 Divider()
                 Button(model.recipe.isPositive ? "Switch Frame to Negative" : "Switch Frame to Positive (Digital Photo)") {
                     model.setSource(model.recipe.isPositive ? .negative : .positive)

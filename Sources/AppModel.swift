@@ -56,6 +56,11 @@ final class AppModel {
     private(set) var rollBase: RollBase? { didSet { if oldValue != rollBase { saveRoll(); scheduleThumbnails(Set(files)) } } }
     /// Frames (file names) left out of the roll analysis.
     private(set) var rollExcluded: Set<String> = [] { didSet { if oldValue != rollExcluded { saveRoll() } } }
+    /// Frames (file names) flagged as picks (P). In the roll file, not the recipe: a pick is not an
+    /// edit, so it isn't copied, pasted, reset or undone with one.
+    private(set) var rollPicked: Set<String> = [] { didSet { if oldValue != rollPicked { saveRoll() } } }
+    /// Show only the picks in the list and the grid.
+    var picksOnly = false
     private(set) var rollAnalysis: RollAnalysis? { didSet { if oldValue != rollAnalysis { saveRoll(); scheduleThumbnails(Set(files)) } } }
 
     /// How much usable grey each frame had when last measured with Neutral points, 0…1.
@@ -219,6 +224,12 @@ final class AppModel {
     }
 
     func exportRoll() { export(files) }
+
+    /// Picked frames, in roll order.
+    var pickedFiles: [URL] { files.filter(isPicked) }
+    var exportablePickCount: Int { pickedFiles.filter(canExport).count }
+
+    func exportPicks() { export(pickedFiles) }
 
     func dismissExportStatus() { exportStatus = nil }
 
@@ -462,7 +473,7 @@ final class AppModel {
                            y: actualCenter.y - (p.y - viewSize.height / 2) * backingScale / z / size.height)
         }
         guard let img = displayImage else { return nil }
-        let fit = FitLayout.fitRect(content: img.extent.size, in: viewSize)
+        let fit = FitLayout.fitRect(content: img.extent.size, in: viewSize, zoom: fitZoom)
         return CGPoint(x: (p.x - fit.minX) / fit.width, y: 1 - (p.y - fit.minY) / fit.height)
     }
 
@@ -475,7 +486,7 @@ final class AppModel {
                            y: viewSize.height / 2 - (n.y - actualCenter.y) * size.height * z / backingScale)
         }
         guard let img = displayImage else { return nil }
-        let fit = FitLayout.fitRect(content: img.extent.size, in: viewSize)
+        let fit = FitLayout.fitRect(content: img.extent.size, in: viewSize, zoom: fitZoom)
         return CGPoint(x: fit.minX + n.x * fit.width, y: fit.minY + (1 - n.y) * fit.height)
     }
 
@@ -489,7 +500,7 @@ final class AppModel {
             return z * detailPerPreview / backingScale
         }
         _ = decode
-        let fit = FitLayout.fitRect(content: img.extent.size, in: viewSize)
+        let fit = FitLayout.fitRect(content: img.extent.size, in: viewSize, zoom: fitZoom)
         return fit.width / img.extent.width
     }
 
@@ -899,13 +910,24 @@ final class AppModel {
     /// Full-resolution linear decode of the selected frame (≈290 MB), loaded on demand.
     private(set) var fullRes: DecodedRaw?
     private(set) var isLoadingFullRes = false
+    /// What is wanted (loading or loaded), and what `fullRes` was actually decoded with.
     @ObservationIgnored private var fullResKey: FullResKey?
+    @ObservationIgnored private var fullResLoadedKey: FullResKey?
     @ObservationIgnored private var fullResTask: Task<Void, Never>?
 
     private struct FullResKey: Equatable {
         let url: URL
         let settings: DecodeSettings
         let mode: DecodeMode
+
+        /// Same picture apart from noise reduction: good enough to keep showing while the new
+        /// decode is on its way. (A different white balance is not; the preview is closer then.)
+        func differsOnlyInNoiseReduction(from o: FullResKey) -> Bool {
+            var a = settings, b = o.settings
+            a.luminanceNR = 0; a.colorNR = 0
+            b.luminanceNR = 0; b.colorNR = 0
+            return url == o.url && mode == o.mode && a == b
+        }
     }
 
     /// Cursor position over the preview (points, y-down) and normalised in the displayed image.
@@ -916,6 +938,10 @@ final class AppModel {
     private(set) var loupeOptionHeld = false
     private(set) var loupeZoom: CGFloat = 1
     private(set) var actualSize = false
+    /// Sizes of the whole-picture view, relative to fit, and the current one. Below 1 the
+    /// picture sits smaller on the surround, to judge it as a whole.
+    static let fitZooms: [CGFloat] = [0.5, 0.7, 0.85, 1]
+    private(set) var fitZoom: CGFloat = 1
     var actualCenter = CGPoint(x: 0.5, y: 0.5)
 
     /// Space held: drag pans the 1:1 view in any tool (in the spot tool a plain drag paints).
@@ -930,7 +956,8 @@ final class AppModel {
 
     /// Image + scale used for magnification: full-res when ready, else the (blurry) preview.
     private var detailSource: (image: CIImage, scale: CGFloat, isFull: Bool)? {
-        if let fullRes, fullRes.url == selection, fullResKey == currentKey {
+        if let fullRes, let have = fullResLoadedKey, let want = currentKey,
+           have.differsOnlyInNoiseReduction(from: want) {
             return (processed(fullRes.image, scale: CGFloat(fullRes.scale), clip: showClipping), 1, true)
         }
         guard let decode = currentDecode else { return nil }
@@ -985,7 +1012,7 @@ final class AppModel {
             hoverNormalized = framedNormalized(fromView: point, viewSize: viewSize)
             return
         }
-        let fit = FitLayout.fitRect(content: img.extent.size, in: viewSize)
+        let fit = FitLayout.fitRect(content: img.extent.size, in: viewSize, zoom: fitZoom)
         guard fit.contains(point) else {
             hoverViewPoint = nil; hoverNormalized = nil; return
         }
@@ -1013,8 +1040,58 @@ final class AppModel {
         loupeZoom = zooms[min(max(i + direction, 0), zooms.count - 1)]
     }
 
-    /// Whether zoom gestures/keys currently have something to act on.
-    private var magnifierActive: Bool { isLoupeVisible || actualSize }
+    private func stepFitZoom(_ direction: Int) {
+        let zooms = Self.fitZooms
+        let i = zooms.firstIndex(of: fitZoom) ?? zooms.count - 1
+        fitZoom = zooms[min(max(i + direction, 0), zooms.count - 1)]
+    }
+
+    /// + / − and pinch. The loupe keeps its own zoom; otherwise one ladder:
+    /// 50 · 70 · 85 % of fit → fit → 100 · 200 · 400 % pixels. Tools without the magnifier
+    /// (crop, masks…) stay on the part up to fit.
+    func stepView(_ direction: Int) {
+        if !magnifierTool {
+            stepFitZoom(direction)
+        } else if isLoupeVisible {
+            stepZoom(direction)
+        } else if actualSize {
+            if direction < 0, loupeZoom == Self.loupeZooms[0] {
+                actualSize = false
+                fitZoom = 1
+            } else {
+                stepZoom(direction)
+            }
+        } else if direction > 0, fitZoom >= 1 {
+            loupeZoom = Self.loupeZooms[0]
+            toggleActualSize()
+        } else {
+            stepFitZoom(direction)
+        }
+    }
+
+    /// Zoom steps asked for by an event: ±1, 0 (a pinch still building up), nil = not a zoom event.
+    private func zoomSteps(_ event: NSEvent) -> Int? {
+        switch event.type {
+        // Works with Z held, unlike trackpad scrolling, which macOS suppresses while a letter
+        // key is down (palm rejection).
+        case .keyDown where event.modifierFlags.intersection([.command, .control]).isEmpty:
+            switch event.charactersIgnoringModifiers {
+            case "=", "+": return 1
+            case "-", "_": return -1
+            default: return nil
+            }
+        case .magnify where isOverPreview(event):
+            scrollAccumulator += event.magnification * 6
+            guard abs(scrollAccumulator) >= 1 else { return 0 }
+            defer { scrollAccumulator = 0 }
+            return scrollAccumulator > 0 ? 1 : -1
+        default:
+            return nil
+        }
+    }
+
+    /// The magnifier is (being) used, so the full-resolution decode must follow every change.
+    private var needsFullRes: Bool { actualSize || loupeKeyHeld || loupeOptionHeld }
 
     /// Pan the 1:1 view by a scroll delta in points (trackpad two-finger scroll).
     private func pan(byScroll dx: CGFloat, _ dy: CGFloat) {
@@ -1038,33 +1115,51 @@ final class AppModel {
         actualCenter = CGPoint(x: min(max(start.x + du, 0), 1), y: min(max(start.y + dv, 0), 1))
     }
 
-    func ensureFullRes() {
+    /// Load the full-resolution decode for the current frame and settings, unless it is there or
+    /// on its way. `delay` lets slider drags settle first.
+    func ensureFullRes(delay: Duration = .zero) {
         guard let key = currentKey else { return }
-        if fullResKey == key, fullRes != nil || isLoadingFullRes { return }
+        if fullResKey == key, isLoadingFullRes { return }
+        dropFullResIfStale()
         fullResTask?.cancel()
-        fullRes = nil
+        if fullResLoadedKey == key {            // e.g. a slider moved and moved back
+            fullResKey = key
+            isLoadingFullRes = false
+            return
+        }
         fullResKey = key
         isLoadingFullRes = true
         fullResTask = Task { [decoder] in
             defer { if fullResKey == key { isLoadingFullRes = false } }
             do {
+                if delay > .zero { try await Task.sleep(for: delay) }
                 let result = try await decoder.decode(url: key.url, settings: key.settings,
                                                       mode: key.mode, maxLongEdge: nil)
                 guard !Task.isCancelled, fullResKey == key else { return }
+                fullResLoadedKey = key
                 fullRes = result
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, fullResKey == key else { return }
+                fullResKey = nil            // allow another try
+                isLoadingFullRes = false
                 errorMessage = "Full-resolution decode failed: \(error.localizedDescription)"
             }
         }
     }
 
+    /// Stop loading a full-res copy nobody wants any more, and free the loaded one unless it can
+    /// stand in until its replacement arrives (only the noise reduction changed).
     private func dropFullResIfStale() {
-        guard fullResKey != currentKey else { return }
-        fullResTask?.cancel()
-        fullRes = nil
-        fullResKey = nil
-        isLoadingFullRes = false
+        let want = currentKey
+        if fullResKey != want {
+            fullResTask?.cancel()
+            fullResKey = nil
+            isLoadingFullRes = false
+        }
+        if let have = fullResLoadedKey, want.map({ have.differsOnlyInNoiseReduction(from: $0) }) != true {
+            fullRes = nil
+            fullResLoadedKey = nil
+        }
     }
 
     /// Keyboard/scroll handling for the loupe. Returns true if the event was consumed.
@@ -1080,6 +1175,7 @@ final class AppModel {
 
         // G / E switch grid and loupe; in the grid only its own keys apply.
         if isKey, handleGridKey(event) { return true }
+        if isKey, handlePickKey(event) { return true }
         if isKey, handleToolKey(event) { return true }
         if viewMode == .grid { return false }
 
@@ -1103,6 +1199,11 @@ final class AppModel {
             case "]": resizeBrush(1.25); return true
             default: break
             }
+        }
+
+        if currentDecode != nil, let steps = zoomSteps(event) {
+            if steps != 0 { stepView(steps) }
+            return true
         }
 
         guard magnifierTool, currentDecode != nil else { return false }
@@ -1184,21 +1285,6 @@ final class AppModel {
                 if option { ensureFullRes() }
             }
             return false
-        // + / − (also = and _) step the zoom. Works with Z held, unlike trackpad scrolling,
-        // which macOS suppresses while a letter key is down (palm rejection).
-        case .keyDown where magnifierActive
-            && ["=", "+", "-", "_"].contains(event.charactersIgnoringModifiers ?? ""):
-            let c = event.charactersIgnoringModifiers ?? ""
-            stepZoom(c == "=" || c == "+" ? 1 : -1)
-            return true
-        // Trackpad pinch: zoom the loupe or the 1:1 view.
-        case .magnify where magnifierActive && isOverPreview(event):
-            scrollAccumulator += event.magnification * 6
-            if abs(scrollAccumulator) >= 1 {
-                stepZoom(scrollAccumulator > 0 ? 1 : -1)
-                scrollAccumulator = 0
-            }
-            return true
         // 1:1 view: two-finger scroll pans.
         case .scrollWheel where actualSize && isOverPreview(event):
             let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
@@ -1512,6 +1598,10 @@ final class AppModel {
 
     func isExcluded(_ url: URL) -> Bool { rollExcluded.contains(url.lastPathComponent) }
 
+    func isPicked(_ url: URL) -> Bool { rollPicked.contains(url.lastPathComponent) }
+
+    func togglePicked(_ url: URL) { rollPicked.formSymmetricDifference([url.lastPathComponent]) }
+
     func toggleExcluded(_ url: URL) {
         let n = url.lastPathComponent
         if rollExcluded.contains(n) { rollExcluded.remove(n) } else { rollExcluded.insert(n) }
@@ -1666,7 +1756,7 @@ final class AppModel {
         guard !suppressSave, let folder = folderURL else { return }
         let file = RollFile(decode: rollDecode, base: rollBase,
                             excluded: rollExcluded.sorted(), analysis: rollAnalysis,
-                            reference: referenceName,
+                            reference: referenceName, picked: rollPicked.sorted(),
                             metadata: rollMeta.isEmpty ? nil : rollMeta)
         do {
             try RollStore.save(file, folder: folder)
@@ -1916,6 +2006,8 @@ final class AppModel {
         let roll = RollStore.load(folder: url)
         rollBase = roll?.base
         rollExcluded = Set(roll?.excluded ?? [])
+        rollPicked = Set(roll?.picked ?? [])
+        picksOnly = false
         rollAnalysis = roll?.analysis
         referenceName = roll?.reference.flatMap { n in files.contains { $0.lastPathComponent == n } ? n : nil }
         referenceSideBySide = false
@@ -1963,6 +2055,8 @@ final class AppModel {
                 errorMessage = nil
                 // Base RGB depends on the decode settings: re-measure on every new decode.
                 if mode == .neutralLinear { refreshInversion(for: url) }
+                // Zoomed in: the full-res copy has to follow the new frame / settings as well.
+                if needsFullRes { ensureFullRes(delay: .milliseconds(250)) }
             } catch {
                 guard !Task.isCancelled else { return }
                 preview = nil

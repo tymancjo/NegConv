@@ -57,7 +57,7 @@ The inspector runs top → bottom in this order.
 10. Dust: **Q**, click specks; **drag to paint** along hairs/scratches; **⇧-click** draws a straight stroke from the last spot (hold ⌥ for the 100 % loupe, space+drag pans at 1:1).
     Per frame (Shooting Data section, near the bottom): date & time, aperture, shutter (`1/125`, `2s`), lens, focal length, caption — empty fields use the roll info.
 11. **⇧⌘C** copy settings → next frame **⇧⌘V** (choose what to paste, or Paste to All Frames). **⇧⌘S** saves the settings as a named **development preset** (e.g. per film stock) with the same group checkboxes; **Edit → Apply Preset** / **Apply Preset to Whole Roll**. Presets are JSON files (Edit → Show Presets Folder), renamed or deleted in Finder.
-12. **⌘E** export frame / **⇧⌘E** export roll. The first export of a roll asks for a folder (a subfolder named after the roll is created inside, optional) and later exports of that roll go there; **Change Folder…** on the status bar picks another. Or set "Next to the RAW files" (`NegConv Export/`) in **⌥⌘E**. **Export presets** (Master TIFF 16-bit, Web JPEG 2048, your own) switch format/quality/size in one click from the Export menu.
+12. **⌘E** export frame / **⇧⌘E** export roll / **⌥⇧⌘E** export picks (**P** flags a frame, **Picks Only** under the list hides the rest). The first export of a roll asks for a folder (a subfolder named after the roll is created inside, optional) and later exports of that roll go there; **Change Folder…** on the status bar picks another. Or set "Next to the RAW files" (`NegConv Export/`) in **⌥⌘E**. **Export presets** (Master TIFF 16-bit, Web JPEG 2048, your own) switch format/quality/size in one click from the Export menu.
 
 ## Digital photos (Positive mode)
 NegConv can also edit ordinary digital RAW photos, not only film scans. Open the folder, then pick **Positive** at the top of the inspector (or **Roll ▸ Set Whole Roll to Positive** for the whole folder). For a positive frame:
@@ -100,10 +100,12 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | Space + drag | Pan the 1:1 view (any tool; in the spot tool plain drag paints) |
 | hold Z or ⌥ | Loupe at cursor (⌥ + scroll/pinch or +/− for 100/200/400 %) |
 | tap Z, ⌘1, double-click | 1:1 view (drag/scroll to pan, pinch or +/− to zoom, Esc to fit) |
+| + / −, pinch | Zoom: 50 / 70 / 85 % of fit, fit, then 100 / 200 / 400 %. Below fit, swatches set the background: white, mid grey, dark grey, black (also View → Background) |
+| P | Pick / unpick the frame (list, grid and editor) |
 | ⇧⌘C / ⇧⌘V | Copy / paste settings |
 | ⇧⌘S | Save settings as preset |
 | ⇧⌘⌫ | Reset frame: clear all its adjustments, keep mode, shooting data and roll settings (⌘Z undoes it) |
-| ⌘E / ⇧⌘E / ⌥⌘E | Export frame / roll / export settings |
+| ⌘E / ⇧⌘E / ⌥⇧⌘E / ⌥⌘E | Export frame / roll / picks / export settings |
 | ⌘I | Roll Info (shooting data for the whole roll) |
 | Esc | Exit current tool |
 | ⌘? | Help window (this workflow + keyboard reference, in the app) |
@@ -113,7 +115,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 
 ## Files
 - `<name>.NEF.negconv.json` (or `.CR3`, `.RAF`, …) — per-frame recipe (incl. per-frame shooting data) + roll decode settings (autosaved).
-- `NegConv Roll.json` — roll decode settings (authoritative), roll base (frame, area, RGB), excluded frames, reference frame, roll info (shooting data), roll analysis (pooled points + per-frame fingerprints for the "out of date" check).
+- `NegConv Roll.json` — roll decode settings (authoritative), roll base (frame, area, RGB), excluded frames, picks, reference frame, roll info (shooting data), roll analysis (pooled points + per-frame fingerprints for the "out of date" check).
 - `NegConv Retag.json` (in a folder of exports) — roll info and per-frame overrides of the Retag window.
 - Thumbnails of edited frames are cached in `~/Library/Containers/<app>/Data/Library/Caches/…/Thumbnails/` (safe to delete).
 - `<export folder>/<roll>/<name>.tif|jpg` (or `NegConv Export/` next to the RAWs) — exports. TIFF: 16-bit RGB, Adobe RGB (1998), uncompressed. JPEG: 8-bit sRGB. Both carry the analog shooting data: Make/Model/Lens/ISO (EI)/f/shutter/date taken, description + IPTC caption (caption — film — development — notes), IPTC keywords (film stock + yours), location, artist, copyright, local time-zone offsets; the scan only as Software, DateTimeDigitized and "Scan of <NEF>" in the user comment.

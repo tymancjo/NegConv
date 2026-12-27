@@ -37,6 +37,8 @@ enum CropAspect: String, CaseIterable, Identifiable {
 struct CropOverlay: View {
     /// Size of the oriented image being displayed (any resolution; only the aspect matters).
     let imageSize: CGSize
+    /// Size of the shown picture relative to fit (`AppModel.fitZoom`).
+    var zoom: CGFloat = 1
     @Binding var crop: CGRect
 
     @State private var dragStart: CGRect?
@@ -65,7 +67,7 @@ struct CropOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            let fit = FitLayout.fitRect(content: imageSize, in: geo.size)
+            let fit = FitLayout.fitRect(content: imageSize, in: geo.size, zoom: zoom)
             let r = viewRect(fit)
 
             ZStack(alignment: .topLeading) {

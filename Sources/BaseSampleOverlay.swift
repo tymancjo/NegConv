@@ -3,6 +3,8 @@ import SwiftUI
 /// Drag a rectangle over clear film rebate to sample the film base (orange mask).
 struct BaseSampleOverlay: View {
     let imageSize: CGSize
+    /// Size of the shown picture relative to fit (`AppModel.fitZoom`).
+    var zoom: CGFloat = 1
     /// Existing sample, normalised in the displayed orientation (y-up), if any.
     let existing: CGRect?
     /// Called with the new sample, normalised in the displayed orientation (y-up).
@@ -12,7 +14,7 @@ struct BaseSampleOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            let fit = FitLayout.fitRect(content: imageSize, in: geo.size)
+            let fit = FitLayout.fitRect(content: imageSize, in: geo.size, zoom: zoom)
 
             ZStack(alignment: .topLeading) {
                 Color.white.opacity(0.001)          // catch drags everywhere

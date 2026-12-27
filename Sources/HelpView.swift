@@ -259,7 +259,7 @@ enum HelpContent {
             "**Reset Frame** (top of the inspector, **⇧⌘⌫**, or right-click a frame) clears every adjustment: crop, spots, layers and the frame's own base sample too. The Negative/Positive mode, shooting data and roll settings stay. **⌘Z** brings the edits back until you quit."
         ]),
         HelpStep(title: "Export", body: [
-            "**⌘E** exports the frame, **⇧⌘E** the roll. The first export of a roll asks for a folder (a subfolder named after the roll is created inside) and later exports of that roll go there; **Change Folder…** picks another. Format, size, presets and destination: **⌥⌘E**; switch presets in the Export menu."
+            "**⌘E** exports the frame, **⇧⌘E** the roll, **⌥⇧⌘E** only the picks (**P** flags a frame; **Picks Only** under the list hides the rest). The first export of a roll asks for a folder (a subfolder named after the roll is created inside) and later exports of that roll go there; **Change Folder…** picks another. Format, size, presets and destination: **⌥⌘E**; switch presets in the Export menu."
         ]),
         HelpStep(title: "Digital photos (Positive mode)", body: [
             "For ordinary digital RAWs: pick **Positive** at the top of the inspector, or **Roll ▸ Set Whole Roll to Positive**. No film base, no inversion.",
@@ -289,10 +289,13 @@ enum HelpContent {
         ("Space + drag", "Pan the 1:1 view (any tool; in the spot tool plain drag paints)"),
         ("hold Z or ⌥", "Loupe at cursor (⌥ + scroll/pinch or +/− for 100 / 200 / 400 %)"),
         ("Z, ⌘1, dbl-click", "1:1 view (drag/scroll to pan, pinch or +/− to zoom, Esc to fit)"),
+        ("+  −, pinch", "Zoom: 50 / 70 / 85 % of fit, fit, then 100 / 200 / 400 %. Below fit, swatches set the background (also View → Background)"),
+        ("P", "Pick / unpick the frame (list, grid and editor)"),
         ("⇧⌘C  ⇧⌘V", "Copy / paste settings"),
         ("⇧⌘S", "Save settings as preset"),
         ("⇧⌘⌫", "Reset frame: clear all adjustments (⌘Z undoes it)"),
-        ("⌘E  ⇧⌘E  ⌥⌘E", "Export frame / roll / export settings"),
+        ("⌘E  ⇧⌘E  ⌥⇧⌘E", "Export frame / roll / picks"),
+        ("⌥⌘E", "Export settings"),
         ("⌘I", "Roll Info (shooting data for the whole roll)"),
         ("⇧⌘I", "Import rolls from a card"),
         ("Esc", "Exit current tool"),
@@ -303,7 +306,7 @@ enum HelpContent {
         "## Next to each RAW file",
         "`<name>.NEF.negconv.json` (or `.CR3`, `.RAF`, …) — the frame's recipe (incl. per-frame shooting data) plus the roll decode settings. Autosaved.",
         "## In the roll folder",
-        "`NegConv Roll.json` — roll decode settings (authoritative), roll film base (frame, area, RGB), excluded frames, reference frame, roll info (shooting data) and the roll analysis (roll density points, each frame's own points + per-frame fingerprints for the “out of date” check).",
+        "`NegConv Roll.json` — roll decode settings (authoritative), roll film base (frame, area, RGB), excluded frames, picks, reference frame, roll info (shooting data) and the roll analysis (roll density points, each frame's own points + per-frame fingerprints for the “out of date” check).",
         "`NegConv Import.json` — written by Import Rolls: which card file became which frame (original name, capture time, size, SHA-256); used to recognise files already imported.",
         "## In a folder of retagged exports",
         "`NegConv Retag.json` — roll info and per-frame overrides of the Retag window.",

@@ -58,6 +58,7 @@ actor RawDecoder {
                 settings: DecodeSettings,
                 mode: DecodeMode,
                 maxLongEdge: CGFloat?) throws -> DecodedRaw {
+        try Task.checkCancellation()        // superseded while waiting for the previous decode
         let start = Date()
 
         let filter: CIRAWFilter

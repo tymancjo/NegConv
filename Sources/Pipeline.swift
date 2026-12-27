@@ -371,11 +371,13 @@ enum Polyline {
 enum FitLayout {
     static let padding: CGFloat = 20
 
-    static func fitRect(content: CGSize, in container: CGSize, padding: CGFloat = padding) -> CGRect {
+    /// `zoom` ≤ 1 shows the picture smaller than fit (to judge the overall look).
+    static func fitRect(content: CGSize, in container: CGSize, zoom: CGFloat = 1,
+                        padding: CGFloat = padding) -> CGRect {
         let availW = max(container.width - 2 * padding, 1)
         let availH = max(container.height - 2 * padding, 1)
         guard content.width > 0, content.height > 0 else { return .zero }
-        let s = min(availW / content.width, availH / content.height)
+        let s = min(availW / content.width, availH / content.height) * zoom
         let w = content.width * s, h = content.height * s
         return CGRect(x: (container.width - w) / 2, y: (container.height - h) / 2, width: w, height: h)
     }

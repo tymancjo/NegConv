@@ -17,8 +17,8 @@ struct RollGridView: View {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: tileSize), spacing: spacing)],
                                   spacing: spacing) {
-                            ForEach(Array(model.files.enumerated()), id: \.element) { i, url in
-                                GridTile(url: url, number: i + 1, height: tileSize * 0.72)
+                            ForEach(frames, id: \.url) { number, url in
+                                GridTile(url: url, number: number, height: tileSize * 0.72)
                                     .id(url)
                                     .onTapGesture(count: 2) {
                                         model.selection = url
@@ -44,10 +44,11 @@ struct RollGridView: View {
 
             Divider()
             HStack(spacing: 8) {
-                Text("\(model.files.count) frames · \(model.editedCount) edited")
+                Text("\(model.files.count) frames · \(model.pickedFiles.count) picked · \(model.editedCount) edited")
                     .font(.callout).foregroundStyle(.secondary)
+                PicksOnlyToggle()
                 Spacer()
-                Text("E or double-click to edit · arrows to move")
+                Text("E or double-click to edit · arrows to move · P to pick")
                     .font(.caption).foregroundStyle(.tertiary)
                 Image(systemName: "square.grid.3x3").foregroundStyle(.secondary)
                 Slider(value: $tileSize, in: 110...380)
@@ -58,6 +59,12 @@ struct RollGridView: View {
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(.bar)
         }
+    }
+
+    /// Frames shown, with their number in the whole roll.
+    private var frames: [(number: Int, url: URL)] {
+        let shown = Set(model.visibleFiles)
+        return model.files.enumerated().filter { shown.contains($0.element) }.map { ($0.offset + 1, $0.element) }
     }
 
     /// Same arithmetic as the adaptive grid: as many tiles of at least `tileSize` as fit.
@@ -130,13 +137,35 @@ struct ThumbnailImage: View {
     }
 }
 
-/// Status icons of a frame: excluded, dense/thin, reference, roll-base frame, edited.
+/// Shows only the picked frames in the list and the grid.
+struct PicksOnlyToggle: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        Toggle(isOn: $model.picksOnly) {
+            Label("Picks Only", systemImage: model.picksOnly ? "flag.fill" : "flag")
+        }
+        .toggleStyle(.button)
+        .controlSize(.small)
+        .disabled(model.rollPicked.isEmpty && !model.picksOnly)
+        .help("Show only picked frames (P picks the selected frame)")
+    }
+}
+
+/// Status icons of a frame: picked, excluded, dense/thin, reference, roll-base frame, edited.
 struct FrameBadges: View {
     @Environment(AppModel.self) private var model
     let url: URL
 
     var body: some View {
         HStack(spacing: 4) {
+            if model.isPicked(url) {
+                Image(systemName: "flag.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .help("Picked (P)")
+            }
             if model.isExcluded(url) {
                 Image(systemName: "minus.circle")
                     .font(.caption)
@@ -159,10 +188,10 @@ struct FrameBadges: View {
                     .foregroundStyle(.secondary)
                     .help("Roll base sampled here")
             }
-            if let r = model.recipes[url], r.inversion.baseRect != nil || r.inversion.base != nil {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 6, height: 6)
+            if model.isEdited(url) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .help("Edited")
             }
         }
@@ -174,6 +203,8 @@ struct FrameContextMenu: View {
     let url: URL
 
     var body: some View {
+        Button(model.isPicked(url) ? "Unpick" : "Pick") { model.togglePicked(url) }
+        Divider()
         Button("Paste Settings Here") { model.pasteSettings(into: url) }
             .disabled(model.clipboard == nil)
         Button("Set as Reference") { model.selection = url; model.setReference() }

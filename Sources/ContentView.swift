@@ -6,24 +6,49 @@ struct ContentView: View {
     @Environment(AppModel.self) private var model
     @State private var showInspector = true
     @State private var keyMonitor = KeyMonitor()
+    @AppStorage(Surround.storageKey) private var surround = Surround.darkGrey
+    @AppStorage("sidebarLargeThumbnails") private var largeThumbnails = false
 
     var body: some View {
         @Bindable var model = model
 
         NavigationSplitView {
-            List(model.files, id: \.self, selection: $model.selection) { url in
-                HStack(spacing: 8) {
-                    FrameThumbnail(url: url)
-                        .frame(width: 44, height: 32)
-                    Text(url.deletingPathExtension().lastPathComponent)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    FrameBadges(url: url)
+            List(model.visibleFiles, id: \.self, selection: $model.selection) { url in
+                Group {
+                    if largeThumbnails {
+                        LargeFrameRow(url: url)
+                    } else {
+                        HStack(spacing: 8) {
+                            FrameThumbnail(url: url)
+                                .frame(width: 44, height: 32)
+                            Text(url.deletingPathExtension().lastPathComponent)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 0)
+                            FrameBadges(url: url)
+                        }
+                    }
                 }
                 .contextMenu { FrameContextMenu(url: url) }
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 230)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 230, max: 420)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !model.files.isEmpty {
+                    HStack {
+                        PicksOnlyToggle()
+                        Spacer()
+                        Toggle(isOn: $largeThumbnails) {
+                            Label("Large Thumbnails", systemImage: "photo")
+                                .labelStyle(.iconOnly)
+                        }
+                        .toggleStyle(.button)
+                        .controlSize(.small)
+                        .help("Large thumbnails without file names")
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(.bar)
+                }
+            }
             .overlay {
                 if model.files.isEmpty {
                     ContentUnavailableView {
@@ -46,7 +71,8 @@ struct ContentView: View {
             }
             GeometryReader { geo in
             ZStack {
-                PreviewView(image: model.displayImage, detail: model.detailRequest)
+                PreviewView(image: model.displayImage, detail: model.detailRequest, fitZoom: model.fitZoom,
+                            surround: surround)
                 if model.magnifierTool {
                     MagnifierInteraction(viewSize: geo.size)
                 }
@@ -57,29 +83,29 @@ struct ContentView: View {
                 if let oriented = model.orientedImage {
                     switch model.tool {
                     case .crop:
-                        CropOverlay(imageSize: oriented.extent.size,
+                        CropOverlay(imageSize: oriented.extent.size, zoom: model.fitZoom,
                                     crop: $model.recipe.geometry.crop)
                     case .sampleBase:
-                        BaseSampleOverlay(imageSize: oriented.extent.size,
+                        BaseSampleOverlay(imageSize: oriented.extent.size, zoom: model.fitZoom,
                                           existing: model.orientedBaseRect) { rect in
                             model.sampleBase(orientedRect: rect)
                         }
                     case .spot:
                         SpotOverlay(viewSize: geo.size)
                     case .straighten:
-                        StraightenOverlay(imageSize: oriented.extent.size) { a, b in
+                        StraightenOverlay(imageSize: oriented.extent.size, zoom: model.fitZoom) { a, b in
                             model.straighten(lineFrom: a, to: b)
                         }
                     case .colorPick:
                         if let shown = model.displayImage {
-                            WhiteBalanceOverlay(imageSize: shown.extent.size,
+                            WhiteBalanceOverlay(imageSize: shown.extent.size, zoom: model.fitZoom,
                                                 message: "Click the colour you want to adjust (e.g. the sky)") { p in
                                 model.pickColorBand(at: p)
                             }
                         }
                     case .whiteBalance:
                         if let shown = model.displayImage {
-                            WhiteBalanceOverlay(imageSize: shown.extent.size) { p in
+                            WhiteBalanceOverlay(imageSize: shown.extent.size, zoom: model.fitZoom) { p in
                                 model.pickWhiteBalance(at: p)
                             }
                         }
@@ -275,6 +301,8 @@ struct ContentView: View {
                     Section(model.exportSettings.summary) {
                         Button("Export Frame (⌘E)") { model.exportCurrentFrame() }
                         Button("Export Roll — \(model.exportableCount) frames (⇧⌘E)") { model.exportRoll() }
+                        Button("Export Picks — \(model.exportablePickCount) frames (⌥⇧⌘E)") { model.exportPicks() }
+                            .disabled(model.exportablePickCount == 0)
                     }
                     Section("Preset") {
                         ForEach(model.exportPresets) { p in
@@ -318,6 +346,29 @@ struct ContentView: View {
 
     private func toolBinding(_ t: EditTool) -> Binding<Bool> {
         Binding(get: { model.tool == t }, set: { on in model.tool = on ? t : .none })
+    }
+}
+
+/// Sidebar row with just the picture, as wide as the list; the file name is in the tooltip.
+private struct LargeFrameRow: View {
+    @Environment(AppModel.self) private var model
+    let url: URL
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1.5, contentMode: .fit)
+            .overlay { FrameThumbnail(url: url) }
+            .overlay(alignment: .bottomTrailing) {
+                if model.hasBadges(url) {
+                    FrameBadges(url: url)
+                        .padding(.horizontal, 5).padding(.vertical, 3)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(4)
+                }
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+            .help(url.lastPathComponent)
     }
 }
 
@@ -398,6 +449,17 @@ struct MagnifierInteraction: View {
                     .allowsHitTesting(false)
             }
 
+            if !model.actualSize, model.fitZoom < 1 {
+                HStack(spacing: 10) {
+                    Text(String(format: "%.0f %% of fit  ·  + to enlarge", model.fitZoom * 100))
+                        .font(.caption.monospacedDigit())
+                    SurroundSwatches()
+                }
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(.regularMaterial, in: Capsule())
+                .position(x: viewSize.width / 2, y: 22)
+            }
+
             if model.isLoadingFullRes && (model.actualSize || model.isLoupeVisible) {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
@@ -426,10 +488,11 @@ struct MagnifierInteraction: View {
 /// The pinned reference frame, rendered once and shown without interaction (left pane).
 struct ReferencePane: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(Surround.storageKey) private var surround = Surround.darkGrey
 
     var body: some View {
         ZStack {
-            PreviewView(image: model.referenceImage, detail: nil)
+            PreviewView(image: model.referenceImage, detail: nil, fitZoom: model.fitZoom, surround: surround)
             if model.referenceImage == nil {
                 if model.isRenderingReference {
                     ProgressView().controlSize(.small)

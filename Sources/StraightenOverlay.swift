@@ -4,6 +4,8 @@ import SwiftUI
 /// rotated so that line becomes exactly level/plumb.
 struct StraightenOverlay: View {
     let imageSize: CGSize
+    /// Size of the shown picture relative to fit (`AppModel.fitZoom`).
+    var zoom: CGFloat = 1
     let onLine: (CGPoint, CGPoint) -> Void
 
     @State private var start: CGPoint?
@@ -11,7 +13,7 @@ struct StraightenOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            let fit = FitLayout.fitRect(content: imageSize, in: geo.size)
+            let fit = FitLayout.fitRect(content: imageSize, in: geo.size, zoom: zoom)
 
             ZStack(alignment: .topLeading) {
                 // Fine grid to judge verticals/horizontals.

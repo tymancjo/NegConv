@@ -89,19 +89,49 @@ extension AppModel {
         }
     }
 
+    /// Arrow keys: move within the frames shown (all, or the picks).
     func moveSelection(by step: Int) {
-        guard !files.isEmpty else { return }
-        let i = selection.flatMap { files.firstIndex(of: $0) } ?? 0
-        selection = files[min(max(i + step, 0), files.count - 1)]
+        let shown = visibleFiles
+        guard !shown.isEmpty else { return }
+        let i = selection.flatMap { shown.firstIndex(of: $0) } ?? 0
+        selection = shown[min(max(i + step, 0), shown.count - 1)]
     }
 
-    /// Frames the grid footer counts as edited (they show positives and would export).
-    var editedCount: Int {
-        files.filter { u in
-            guard let r = recipes[u] else { return false }
-            return hasBase(r)
-        }.count
+    // MARK: - Picks and edited marks
+
+    /// Frames in the list and the grid. With "picks only" the open frame stays in until another
+    /// one is selected, so unpicking it doesn't pull it away from under the cursor.
+    var visibleFiles: [URL] {
+        picksOnly ? files.filter { isPicked($0) || $0 == selection } : files
     }
+
+    /// P: pick / unpick the selected frame (list, grid and editor).
+    func handlePickKey(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              event.charactersIgnoringModifiers?.lowercased() == "p", let url = selection else { return false }
+        if event.type == .keyDown, !event.isARepeat { togglePicked(url) }
+        return true
+    }
+
+    /// Has the user changed anything? A negative also counts once it has its own film base. The
+    /// inversion is otherwise ignored: its points are measured automatically.
+    func isEdited(_ url: URL) -> Bool {
+        guard let r = recipes[url] else { return false }
+        if !r.isPositive, r.inversion.baseRect != nil || r.inversion.base != nil { return true }
+        var a = r.rendering, b = r.fresh.rendering
+        a.inversion = Inversion(); b.inversion = Inversion()
+        a.version = 0; b.version = 0
+        return a != b
+    }
+
+    /// Does `FrameBadges` show anything for this frame?
+    func hasBadges(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        return isPicked(url) || isExcluded(url) || rollAnalysis?.exposure(of: name) != nil
+            || referenceName == name || rollBase?.frame == name || isEdited(url)
+    }
+
+    var editedCount: Int { files.filter(isEdited).count }
 }
 
 extension AppModel {

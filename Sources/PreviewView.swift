@@ -20,11 +20,75 @@ struct DetailRequest {
     var isFullRes: Bool
 }
 
+/// Colour around the picture. Its brightness changes how the picture is judged: white shows it
+/// as on paper or a web page (it looks darker), black as in a dark room (brighter, more contrast).
+enum Surround: String, CaseIterable, Identifiable {
+    case white, midGrey, darkGrey, black
+
+    static let storageKey = "previewSurround"
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .white: "White"
+        case .midGrey: "Mid Grey"
+        case .darkGrey: "Dark Grey"
+        case .black: "Black"
+        }
+    }
+
+    /// sRGB-encoded grey level. Mid grey is L* ≈ 50; dark grey is the default surround.
+    var level: Double {
+        switch self {
+        case .white: 1
+        case .midGrey: 0.466
+        case .darkGrey: 0.11
+        case .black: 0
+        }
+    }
+}
+
+/// Four swatches to choose the surround.
+struct SurroundSwatches: View {
+    @AppStorage(Surround.storageKey) private var surround = Surround.darkGrey
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(Surround.allCases) { s in
+                Button { surround = s } label: {
+                    Circle()
+                        .fill(Color(.sRGB, white: s.level))
+                        .overlay(Circle().strokeBorder(s == surround ? Color.accentColor : Color.secondary.opacity(0.6),
+                                                       lineWidth: s == surround ? 2 : 1))
+                        .frame(width: 15, height: 15)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("\(s.label) background")
+                .accessibilityLabel("\(s.label) background")
+            }
+        }
+    }
+}
+
+/// View ▸ Background.
+struct SurroundPicker: View {
+    @AppStorage(Surround.storageKey) private var surround = Surround.darkGrey
+    var body: some View {
+        Picker("Background", selection: $surround) {
+            ForEach(Surround.allCases) { Text($0.label).tag($0) }
+        }
+    }
+}
+
 /// Metal-backed preview. Draws on demand (not every frame) with the shared preview CIContext.
 /// Layout comes from `FitLayout`, the same function SwiftUI overlays use.
 struct PreviewView: NSViewRepresentable {
     var image: CIImage?
     var detail: DetailRequest?
+    /// Size of the picture relative to fit (≤ 1).
+    var fitZoom: CGFloat = 1
+    var surround = Surround.darkGrey
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -43,19 +107,24 @@ struct PreviewView: NSViewRepresentable {
     func updateNSView(_ view: MTKView, context: Context) {
         context.coordinator.image = image
         context.coordinator.detail = detail
+        context.coordinator.fitZoom = fitZoom
+        context.coordinator.surround = surround
         view.needsDisplay = true
     }
 
     final class Coordinator: NSObject, MTKViewDelegate {
         var image: CIImage?
         var detail: DetailRequest?
+        var fitZoom: CGFloat = 1
 
         private let queue: MTLCommandQueue = RenderEngine.device.makeCommandQueue()!
-        /// Neutral dark surround (≈ #1C1C1C, explicit sRGB) — dark so the print is judged against a
-    /// neutral, unlit surround rather than the window's light chrome.
-    private let backgroundColor = CIColor(red: 0.11, green: 0.11, blue: 0.11,
-                                          colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)!
-        private lazy var background = CIImage(color: backgroundColor)
+        var surround = Surround.darkGrey
+
+        /// Always neutral, with an explicit sRGB level (default ≈ #1C1C1C).
+        private var background: CIImage {
+            CIImage(color: CIColor(red: surround.level, green: surround.level, blue: surround.level,
+                                   colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)!)
+        }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
             view.needsDisplay = true
@@ -110,7 +179,7 @@ struct PreviewView: NSViewRepresentable {
         private func place(_ image: CIImage, viewPoints: CGSize, scale: CGFloat) -> CIImage {
             let e = image.extent
             guard e.width > 0, e.height > 0 else { return image }
-            let fitPt = FitLayout.fitRect(content: e.size, in: viewPoints)
+            let fitPt = FitLayout.fitRect(content: e.size, in: viewPoints, zoom: fitZoom)
             let fit = CGRect(x: fitPt.minX * scale, y: fitPt.minY * scale,
                              width: fitPt.width * scale, height: fitPt.height * scale)
             let s = fit.width / e.width

@@ -149,16 +149,19 @@ struct RollFile: Codable {
     var analysis: RollAnalysis?
     /// File name of the reference frame (C5), if one is pinned.
     var reference: String?
+    /// File names flagged as picks.
+    var picked: [String] = []
     /// Analog shooting data for the whole roll (camera, film, ISO, …).
     var metadata: RollMetadata?
 
     init(decode: DecodeSettings, base: RollBase?, excluded: [String], analysis: RollAnalysis?,
-         reference: String?, metadata: RollMetadata?) {
+         reference: String?, picked: [String] = [], metadata: RollMetadata?) {
         self.decode = decode
         self.base = base
         self.excluded = excluded
         self.analysis = analysis
         self.reference = reference
+        self.picked = picked
         self.metadata = metadata
     }
 
@@ -169,6 +172,7 @@ struct RollFile: Codable {
         excluded = (try? c.decodeIfPresent([String].self, forKey: .excluded)) ?? []
         analysis = try? c.decodeIfPresent(RollAnalysis.self, forKey: .analysis)
         reference = try? c.decodeIfPresent(String.self, forKey: .reference)
+        picked = (try? c.decodeIfPresent([String].self, forKey: .picked)) ?? []
         metadata = try? c.decodeIfPresent(RollMetadata.self, forKey: .metadata)
     }
 }
