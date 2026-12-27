@@ -73,6 +73,9 @@ struct InspectorView: View {
                     NoiseReductionSection().inspectorTint(InspectorTint.detail)
                 }
                 SharpenSection().inspectorTint(InspectorTint.detail)
+                if model.recipe.isPositive {
+                    GrainSection().inspectorTint(InspectorTint.detail)
+                }
                 SpotSection().inspectorTint(InspectorTint.detail)
                 ShootingDataSection()
 
@@ -561,6 +564,46 @@ struct NoiseReductionSection: View {
     }
 }
 
+// MARK: - Film grain (positive frames)
+
+struct GrainSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+
+        Section {
+            Toggle("Film grain", isOn: $model.recipe.grain.enabled)
+            Group {
+                Picker("Film size", selection: $model.recipe.grain.size) {
+                    ForEach(Grain.Size.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                ValueSlider(title: "Strength", value: $model.recipe.grain.amount,
+                            range: Grain.amountRange, format: "", scale: 100, defaultValue: 1,
+                            scaledFormat: "%.0f %%")
+            }
+            .disabled(!model.recipe.grain.enabled)
+            HStack {
+                if !model.recipe.grain.isIdentity && !model.actualSize {
+                    Label("Judge at 1:1 (Z or loupe)", systemImage: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Reset") { model.recipe.grain = Grain() }
+                    .disabled(model.recipe.grain == Grain())
+            }
+        } header: {
+            InspectorHeader("Film Grain")
+        } footer: {
+            Text("Generated grain, measured on Ektar 100 scans: 100 % is its real strength. 35 mm shows it larger than 645. Strongest in the midtones, gone in black and white, one layer for black & white pictures. Digital frames only.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 // MARK: - Sharpen
 
 struct SharpenSection: View {
@@ -590,7 +633,7 @@ struct SharpenSection: View {
         } header: {
             InspectorHeader("Sharpen")
         } footer: {
-            Text("Luminance-only unsharp mask, applied last. Radius is in full-resolution pixels (≈ 0.6–1 for D810, 0.8–1.2 for D750). Threshold leaves grain and smooth areas alone; raise it if grain gets gritty.")
+            Text("Luminance-only unsharp mask on the finished tones. Radius is in full-resolution pixels (≈ 0.6–1 for D810, 0.8–1.2 for D750). Threshold leaves grain and smooth areas alone; raise it if grain gets gritty.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

@@ -182,7 +182,7 @@ enum HelpContent {
         "NegConv converts camera-scanned colour negatives (Nikon NEF, Canon CR2/CR3, Fujifilm RAF) into positives. Developed on a Nikon D810 / D750.",
         "Everything is **non-destructive**: each frame's edits live in a JSON sidecar next to the RAW file, and roll-wide settings live in `NegConv Roll.json` in the roll folder. Nothing touches your RAW files.",
         "## How the inspector is organised",
-        "The inspector runs **top → bottom in processing order**: RAW decode → geometry → inversion (film base and density points) → roll → reference → exposure & white balance → layers → paper → levels → curves → colour mixer → presence → sharpening → spots → shooting data. Work through it in that order.",
+        "The inspector runs **top → bottom in processing order**: RAW decode → geometry → inversion (film base and density points) → roll → reference → exposure & white balance → layers → paper → levels → curves → colour mixer → presence → sharpening → film grain (digital photos) → spots → shooting data. Work through it in that order.",
         "## Sliders",
         "- Drag = relative; hold **⇧** for 10× finer control (any time, no jump).",
         "- Click the track to jump; **double-click** the slider or its title to reset.",
@@ -246,7 +246,8 @@ enum HelpContent {
         ]),
         HelpStep(title: "Presence, sharpening, checking", body: [
             "**Vibrance** lifts muted colours (skin protected), **Saturation** scales all colour; both keep brightness (OkLab). Saturation −100 = B&W.",
-            "**Sharpen** is a luminance-only unsharp mask applied last. Amount 0–300 %, Radius in full-resolution pixels (≈ 0.6–1 for D810, 0.8–1.2 for D750), Threshold in levels (raise it if grain gets gritty). Judge it at 1:1 — the fitted preview only approximates it.",
+            "**Sharpen** is a luminance-only unsharp mask on the finished tones. Amount 0–300 %, Radius in full-resolution pixels (≈ 0.6–1 for D810, 0.8–1.2 for D750), Threshold in levels (raise it if grain gets gritty). Judge it at 1:1 — the fitted preview only approximates it.",
+            "**Film Grain** (digital photos only): generated grain with the size, strength and colour of Ektar 100. 100 % is the real strength; **35 mm** shows it larger than **645**. Judge it at 1:1.",
             "Hold `\\` for before, press **J** for the clipping overlay.",
             "**Match frames**: pin a finished frame as **reference** (**⇧R**). On the next frames show it side by side (**⌥⌘R**) or hold **R** to flash it in place, and use **Match WB to Reference** (**⇧⌥⌘W**) to copy its colour balance (neutral midtones; exposure untouched)."
         ]),

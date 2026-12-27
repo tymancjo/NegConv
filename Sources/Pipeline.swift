@@ -284,7 +284,8 @@ enum Pipeline {
     /// Everything after geometry: inversion (skipped for positive frames) → tone (gain, paper, levels) → curves → colour mixer
     /// → presence → sharpen. The mixer runs before presence so its per-colour luminance still sees
     /// colour when Saturation −100 turns the image black & white (B&W channel mixing).
-    /// Sharpening is last, on the finished tones, so contrast changes don't re-shape its halos.
+    /// Sharpening comes on the finished tones, so contrast changes don't re-shape its halos; film
+    /// grain (positive frames) after it, so it isn't sharpened.
     ///
     /// Local adjustment layers (when `sourceSize` is given — the size of the decode `framed` was
     /// made from, needed to place source-space masks): their gain right after the inversion, in
@@ -297,7 +298,7 @@ enum Pipeline {
     /// `clean`: the ShadowCleaner copy of the same decode, framed the same way. Until it is ready the
     /// smart Shadows work on the picture itself, with its noise.
     static func positive(_ framed: CIImage, _ r: EditRecipe, detailScale: CGFloat,
-                         sourceSize: CGSize? = nil, clean: CIImage? = nil,
+                         sourceSize: CGSize? = nil, clean: CIImage? = nil, grainSeed: UInt32 = 0,
                          output: ExportSettings.Format) -> CIImage {
         let linear = inverted(framed, r)
         // Brightness / colour ranges are measured here, before any layer, and one mask serves the
@@ -315,7 +316,13 @@ enum Pipeline {
             masks)
             .cropped(to: framed.extent)     // nothing outside the frame, ever
         let sharp = sharpened(toned, r.sharpen, detailScale: detailScale)
-        return r.isWide ? gamutFitted(sharp, to: output) : sharp
+        // Not in thumbnails and the reference (detailScale 0): far too small to see there.
+        let size = sourceSize ?? framed.extent.size
+        let grainy = r.isPositive && detailScale > 0
+            ? grained(sharp, r.grain, longEdge: max(size.width, size.height),
+                      mono: r.presence.saturation <= -0.995, seed: grainSeed)
+            : sharp
+        return r.isWide ? gamutFitted(grainy, to: output) : grainy
     }
 
     // MARK: Output gamut
@@ -469,6 +476,9 @@ enum Kernels {
     static let gamutFit: CIColorKernel = load("negGamutFit")
     static let sharpLuma: CIColorKernel = load("negSharpLuma")
     static let sharpen: CIColorKernel = load("negSharpen")
+    static let grainNoise: CIColorKernel = load("negGrainNoise")
+    static let grainBlur: CIKernel = loadGeneral("negGrainBlur")
+    static let grain: CIColorKernel = load("negGrain")
     static let layerMask: CIColorKernel = load("negLayerMask")
     static let maskInput: CIColorKernel = load("negMaskInput")
     static let maskProducts: CIColorKernel = load("negMaskProducts")

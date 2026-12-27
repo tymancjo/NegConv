@@ -100,6 +100,7 @@ enum Exporter {
         // Sharpened at full resolution, exactly as seen in the 1:1 loupe, then downsized.
         var positive = Pipeline.positive(framed, recipe, detailScale: 1, sourceSize: linear.extent.size,
                                          clean: clean.map { Pipeline.framed($0, recipe) },
+                                         grainSeed: Grain.seed(for: job.source),
                                          output: job.settings.format)
 
         // Optional downsize (Lanczos, in linear light — correct averaging of bright/dark detail).

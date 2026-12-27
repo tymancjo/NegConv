@@ -513,6 +513,8 @@ struct EditRecipe: Codable, Equatable {
     var rawWhiteBalance: RawWhiteBalance? = nil
     /// Positive frames: RAW-decoder noise reduction (ignored for negatives).
     var denoise = Denoise()
+    /// Positive frames: generated film grain (ignored for negatives).
+    var grain = Grain()
     /// Positive frames: primaries the base curve and the colour mixer work in. Rec. 2020 comes
     /// with the 1.5 highlight roll-off and gamut fit; sRGB is the rendering up to 1.4.
     var toneSpace: InversionSpace = .rec2020
@@ -632,6 +634,7 @@ extension EditRecipe {
                   source: c.value(.source, d.source),
                   rawWhiteBalance: c.value(.rawWhiteBalance, d.rawWhiteBalance),
                   denoise: c.value(.denoise, d.denoise),
+                  grain: c.value(.grain, d.grain),
                   toneSpace: c.value(.toneSpace, InversionSpace.srgb),      // before 1.5
                   shadowStyle: c.value(.shadowStyle, d.shadowStyle))
         // Written before 1.5 but never edited (e.g. by Set Whole Roll to Positive): no look to keep.
@@ -716,8 +719,8 @@ extension EditRecipe {
 
     /// "Before" for the before/after view: the plain inversion (for a positive: the decode with
     /// its base curve). Keeps geometry, spots, film base
-    /// and density points; resets exposure/WB, paper, levels, curves, colour mixer, presence
-    /// and sharpening.
+    /// and density points; resets exposure/WB, paper, levels, curves, colour mixer, presence,
+    /// sharpening and grain.
     var before: EditRecipe {
         var r = self
         r.tone = Tone()
@@ -726,6 +729,7 @@ extension EditRecipe {
         r.color = ColorMix()
         r.presence = Presence()
         r.sharpen = Sharpen()
+        r.grain = Grain()
         r.layers = []
         return r
     }

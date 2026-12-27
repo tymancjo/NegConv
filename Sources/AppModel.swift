@@ -392,6 +392,7 @@ final class AppModel {
                 Pipeline.straightened(Pipeline.oriented(Pipeline.spotted($0, recipe.spots), g), g)
             }
             return Pipeline.positive(full, displayRecipe, detailScale: CGFloat(decode.scale), clean: clean,
+                                     grainSeed: Grain.seed(for: decode.url),
                                      output: exportSettings.format)
         case .none, .whiteBalance, .spot, .colorPick, .mask:
             return processed(decode, scale: CGFloat(decode.scale), clip: clip)
@@ -408,6 +409,7 @@ final class AppModel {
         var positive = Pipeline.positive(cropped, displayRecipe, detailScale: scale,
                                          sourceSize: linear.extent.size,
                                          clean: decode.clean.map { Pipeline.framed($0, recipe) },
+                                         grainSeed: Grain.seed(for: decode.url),
                                          output: exportSettings.format)
         if showMask, tool == .mask, let layer = selectedLayer {
             let space = LayerSpace(geometry: recipe.geometry, sourceSize: linear.extent.size)
@@ -905,7 +907,7 @@ final class AppModel {
         if o.presence { r.presence = s.presence }
         if o.sharpen {
             r.sharpen = s.sharpen
-            if r.isPositive { r.denoise = s.denoise }
+            if r.isPositive { r.denoise = s.denoise; r.grain = s.grain }
         }
         if o.paper { r.paper = s.paper }
         else if o.mode, s.source != target.source { r = Self.switched(r, to: r.source) }
@@ -1605,6 +1607,7 @@ final class AppModel {
             if r.paper == .digital || r.paper.curve == .agx { r.paper = Paper() }   // AgX is positive-only
             r.rawWhiteBalance = nil
             r.denoise = Denoise()
+            r.grain = Grain()
         }
         return r
     }

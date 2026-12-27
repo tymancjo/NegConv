@@ -627,5 +627,55 @@ float4 negShadowJoin(coreimage::sample_t v, coreimage::sample_t original, float3
     return premul(float3(g + v.g, g, g + v.b) - veil, original.a);
 }
 
+/// White Gaussian noise, a hash of the pixel position: the same pixel gets the same value in the
+/// preview, the loupe and the export. seed: x = photo, y = field.
+float4 negGrainNoise(float2 seed, coreimage::destination dest) {
+    int2 p = int2(floor(dest.coord()));
+    uint3 v = uint3(uint(p.x), uint(p.y), uint(seed.x) + (uint(seed.y) << 16));
+    v = v * 1664525u + 1013904223u;                                   // PCG3D (Jarzynski, Olano)
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    uint3 w = v * 1664525u + 1013904223u;
+    w.x += w.y * w.z; w.y += w.z * w.x; w.z += w.x * w.y;
+    w ^= w >> 16u;
+    w.x += w.y * w.z; w.y += w.z * w.x; w.z += w.x * w.y;
+    float3 a = (float3(v >> 8u) + 0.5) / 16777216.0;                  // Box–Muller
+    float3 b = float3(w >> 8u) / 16777216.0 * 6.2831853;
+    return float4(sqrt(-2.0 * log(a)) * cos(b), 1.0);
+}
+
+/// One direction of a Gaussian blur of white noise, scaled so the variance stays 1.
+float4 negGrainBlur(coreimage::sampler s, float2 dir, float sigma, float radius, coreimage::destination dest) {
+    float2 p = dest.coord();
+    float3 sum = float3(0.0);
+    float power = 0.0;
+    int r = int(radius);
+    for (int i = -r; i <= r; i++) {
+        float w = exp(-0.5 * float(i * i) / (sigma * sigma));
+        sum += w * s.sample(s.transform(p + float(i) * dir)).rgb;
+        power += w * w;
+    }
+    return float4(sum / sqrt(power), 1.0);
+}
+
+/// Adds film grain to the finished picture. Real grain is a constant wobble of the negative's
+/// density (measured: the same from thin to dense), which the print curve then flattens towards
+/// black and white. So: c · exp(slope · n), with the slope of the standard base curve at the
+/// brightness c, written with c itself (see filmicTone; shoulder 0.3, toe 0.45, black 2.2 D).
+/// p: weights of the fine and coarse blobs, strength, 1 = black & white.
+float4 negGrain(coreimage::sample_t s, coreimage::sample_t fine, coreimage::sample_t coarse, float4 p) {
+    float3 n = fine.rgb * p.x + coarse.rgb * p.y;
+    // Ektar's layers wobble partly together: R–G 0.60, G–B 0.41, R–B 0.18 (Cholesky factor).
+    n = float3(n.x, 0.6 * n.x + 0.8 * n.y, 0.18 * n.x + 0.3775 * n.y + 0.9084 * n.z);
+    // RMS in ln units of the positive, after the inversion has evened out the layers' contrast.
+    n = p.w > 0.5 ? float3(0.0281 * n.y) : n * float3(0.0226, 0.0281, 0.0378);
+    float3 c = srgbTo2020(unpremul(s));
+    float3 v = clamp(c, float3(1.0e-6), float3(1.0));
+    float3 slope = 1.15 * (1.0 - pow(v, float3(1.0 / 0.3)))
+                 * max(1.0 - pow(0.0063096 / v, float3(1.0 / 0.45)), float3(0.0));
+    return premul(rec2020ToSRGB(c * exp(p.z * slope * n)), s.a);
+}
+
 }
 }
