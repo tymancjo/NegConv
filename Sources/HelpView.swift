@@ -227,7 +227,7 @@ enum HelpContent {
             "**Colour space** — new frames are inverted in **Rec. 2020**, which keeps strong reds calm. Frames edited in earlier versions stay on **sRGB (old)** and keep their look; switch them if you like. Exports don't change: JPEG is sRGB, TIFF is Adobe RGB."
         ]),
         HelpStep(title: "Exposure & white balance", body: [
-            "**⇧W** and click something neutral, then set Exposure. **Highlights / Shadows** darken or brighten only the bright / dark areas (up to ±1.5 EV). They work locally, on an edge-aware brightness map, so a sky gets darker while its clouds keep their detail, without halos around buildings."
+            "**⇧W** and click something neutral, then set Exposure. **Highlights / Shadows** darken or brighten only the bright / dark areas (up to ±1.5 EV). They work locally, on an edge-aware brightness map, so a sky gets darker while its clouds keep their detail, without halos around buildings. On digital photos, raised **Shadows** go much further: the deeper a shadow, the more it opens (up to about 5 EV), and noise and stray light are removed only where it is lifted. **Shadow lift ▸ Classic** is the old, gentler version, kept for photos edited before 1.6."
         ]),
         HelpStep(title: "Layers (local adjustments)", body: [
             "Burning and dodging under the enlarger — e.g. the graduated ND you didn't have on the camera. **+ Gradient**: drag ● (full effect) and ○ (fade end) on the image; ◆ or the dashed midline moves it. **+ Radial**: ◆ move, ● size & angle, ○ width, Feather; **Outside** for a vignette.",

@@ -51,7 +51,17 @@ enum Exporter {
 
     static func export(_ job: Job) throws {
         let name = job.source.lastPathComponent
-        let linear = try RawDecoder.linearImage(url: job.source, settings: job.decode)
+        var linear = try RawDecoder.linearImage(url: job.source, settings: job.decode)
+        // Smart Shadows need the decode in memory; both copies then come from one RAW decode.
+        var clean: CIImage?
+        if job.recipe.liftsShadows {
+            guard let cg = RenderEngine.previewContext.createCGImage(
+                linear, from: linear.extent, format: .RGBAh, colorSpace: RenderEngine.workingSpace, deferred: false)
+            else { throw ExportError.renderFailed(name) }
+            linear = CIImage(cgImage: cg, options: [.colorSpace: RenderEngine.workingSpace])
+            clean = ShadowCleaner.clean(linear, bitmap: cg, scale: 1, iso: ShadowCleaner.iso(of: job.source))
+            if clean == nil { throw ExportError.renderFailed(name) }
+        }
 
         // Always re-measure the base on this exact decode (it depends on the decode settings).
         // Frames that got a base *area* by paste but were never opened also get their auto
@@ -89,6 +99,7 @@ enum Exporter {
         let framed = Pipeline.framed(linear, recipe)
         // Sharpened at full resolution, exactly as seen in the 1:1 loupe, then downsized.
         var positive = Pipeline.positive(framed, recipe, detailScale: 1, sourceSize: linear.extent.size,
+                                         clean: clean.map { Pipeline.framed($0, recipe) },
                                          output: job.settings.format)
 
         // Optional downsize (Lanczos, in linear light — correct averaging of bright/dark detail).

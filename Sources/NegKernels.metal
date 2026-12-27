@@ -177,7 +177,9 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
                float4 paper, float2 soft, float2 hs /* x = highlights, y = shadows */,
                float4 agxSlopeOffset, float2 agxPowSat,
                float2 wide /* x = 1: Rec. 2020 rendering, y = highlight slope − 1 */,
-               sample_t local /* layers: Σ mask · (highlights, shadows, contrast) */) {
+               sample_t local /* layers: Σ mask · (highlights, shadows, contrast) */,
+               sample_t clean /* noise-free copy of s for lifted shadows (ShadowCleaner) */,
+               float smart /* 1 = raised shadows use it */) {
     float3 lin = unpremul(s) * gain;
     // Layers add to the global sliders where their mask is, so both use one brightness map.
     hs = clamp(hs + local.rg, float2(-1.0), float2(1.0));
@@ -188,9 +190,13 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
     // Inside a bright region the gain is almost constant, so its texture keeps its contrast.
     //   highlights: smoothstep from 0 to +2.5 EV, so it reaches everything up to clipping
     //   shadows:    Gaussian around −2.5 EV (σ ≈ 1.8 EV): opens shadows, leaves black and mids
-    // Max ±1.5 EV.
+    // Max ±1.5 EV. Raised shadows of digital frames work differently (smart, below).
     if (hs.x != 0.0 || hs.y != 0.0) {
-        float ev = toneEV(lin);
+        bool lift = smart > 0.5 && hs.y > 0.0;
+        float3 quiet = unpremul(clean) * gain;
+        // The guide was made from the clean copy when smart is on.
+        float ev = toneEV(smart > 0.5 ? quiet : lin);
+        float own = ev;
         float4 g = guide;          // not premultiplied: guide images are opaque
         ev = g.r * ev + g.g;
         float dh = 1.5 * hs.x * smoothstep(0.0, 2.5, ev);
@@ -202,9 +208,25 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
             float knee = 0.35;
             dh = -hs.x * wide.y * knee * softplus(float3(ev / knee)).x;
         }
-        float zs = (ev + 2.5) / 1.8;
-        float ws = exp(-zs * zs);
-        lin *= exp2(dh + 1.5 * hs.y * ws);
+        if (lift) {
+            // Smart shadows: the brightness map is compressed below −0.9 EV (soft knee), the
+            // mirror image of the highlight roll-off. The deeper, the more lift, up to ≈ 5 EV
+            // at +100, but the order of tones stays, so black areas still look the darkest.
+            float up = 0.72 * 0.7 * softplus(float3((-0.9 - ev) / 0.7)).x * hs.y;
+            up = 6.5 * tanh(up / 6.5);
+            // Full noise removal from 1.5 EV of lift; without lift the pixel is untouched.
+            float w = smoothstep(0.0, 1.5, up);
+            // The last stops hold hardly any true colour: fade it instead of amplifying a cast.
+            float Y = dot(quiet, float3(0.2126, 0.7152, 0.0722));
+            quiet = mix(float3(Y), quiet, 1.0 - 0.7 * w * (1.0 - smoothstep(-8.5, -4.5, ev)));
+            lin = mix(lin, quiet, w);
+            // Some extra local contrast, growing with the lift, against flat grey shadows.
+            lin *= exp2(dh + up + 0.08 * up * clamp(own - ev, -1.5, 1.5));
+        } else {
+            float zs = (ev + 2.5) / 1.8;
+            float ws = exp(-zs * zs);
+            lin *= exp2(dh + 1.5 * hs.y * ws);
+        }
     }
     // Layer contrast: slope 2^(0.8 · c) in log light around the scene brightness that the base
     // curve shows as mid-grey, one gain for R, G, B (colour ratios kept). Before the curve, so
@@ -488,6 +510,62 @@ float4 negMaskOverlay(coreimage::sample_t s, coreimage::sample_t m) {
     float3 c = unpremul(s);
     c = mix(c, float3(0.85, 0.02, 0.02), 0.6 * clamp(m.r, 0.0, 1.0));
     return premul(c, s.a);
+}
+
+
+// MARK: Shadow cleaning (see ShadowCleaner)
+// Images hold (luma, r − g, b − g), opaque. Each pyramid level is half the size of the one above.
+
+/// Smooth enlargement ×2: `p` in pixels of the larger image.
+static inline float3 pyramidUp(coreimage::sampler c, float2 p) {
+    float2 q = p * 0.5;
+    return 0.25 * (c.sample(c.transform(q + float2(-0.5, -0.5))).rgb + c.sample(c.transform(q + float2(0.5, -0.5))).rgb
+                 + c.sample(c.transform(q + float2(-0.5, 0.5))).rgb + c.sample(c.transform(q + float2(0.5, 0.5))).rgb);
+}
+
+float4 negShadowSplit(coreimage::sample_t s) {
+    float3 c = unpremul(s) * step(1.0e-6, s.a);
+    return float4(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, c.r - c.g, c.b - c.g, 1.0);
+}
+
+/// Half size with the binomial filter 1-3-3-1 (four bilinear taps).
+float4 negShadowDown(coreimage::sampler s, coreimage::destination dest) {
+    float2 p = dest.coord() * 2.0;
+    float3 v = 0.25 * (s.sample(s.transform(p + float2(-0.75, -0.75))).rgb + s.sample(s.transform(p + float2(0.75, -0.75))).rgb
+                     + s.sample(s.transform(p + float2(-0.75, 0.75))).rgb + s.sample(s.transform(p + float2(0.75, 0.75))).rgb);
+    return float4(v, 1.0);
+}
+
+/// Detail² in units of the noise variance a + b · luma, averaged over 2 × 2 pixels. The larger of
+/// the two colour differences stands for both, so a colour edge is kept or removed as a whole.
+float4 negShadowPower(coreimage::sampler x, coreimage::sampler coarse, float3 a, float3 b,
+                      coreimage::destination dest) {
+    float2 p = dest.coord() * 2.0;
+    float3 var = a + b * max(coarse.sample(coarse.transform(dest.coord())).r, 0.0);
+    float3 sum = float3(0.0);
+    for (int i = 0; i < 4; i++) {
+        float2 q = p + float2(i % 2 == 0 ? -0.5 : 0.5, i < 2 ? -0.5 : 0.5);
+        float3 d = x.sample(x.transform(q)).rgb - pyramidUp(coarse, q);
+        sum += d * d / var;
+    }
+    sum = min(sum * 0.25, float3(1.0e4));       // fits half float
+    return float4(sum.x, max(sum.y, sum.z), 0.0, 1.0);
+}
+
+/// One level back up: clean coarser level + detail · Wiener gain.
+float4 negShadowShrink(coreimage::sampler x, coreimage::sampler coarse, coreimage::sampler clean,
+                       coreimage::sampler power, float2 strength, coreimage::destination dest) {
+    float2 p = dest.coord();
+    float3 d = x.sample(x.transform(p)).rgb - pyramidUp(coarse, p);
+    float2 v = max(pyramidUp(power, p * 0.5).xy, float2(1.0e-4));
+    float2 k = clamp(1.0 - strength / v, 0.0, 1.0);
+    return float4(pyramidUp(clean, p) + d * k.xyy, 1.0);
+}
+
+/// Back to linear RGB, minus the stray light, with the original alpha.
+float4 negShadowJoin(coreimage::sample_t v, coreimage::sample_t original, float3 veil) {
+    float g = v.r - 0.25 * (v.g + v.b);
+    return premul(float3(g + v.g, g, g + v.b) - veil, original.a);
 }
 
 }

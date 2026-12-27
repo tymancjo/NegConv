@@ -147,8 +147,9 @@ enum Pipeline {
     // MARK: Tone
 
     /// Exposure/WB gain → highlights/shadows → optional paper (base) curve → levels, in one kernel.
+    /// `clean`: noise-free copy of `image` (ShadowCleaner) → raised Shadows use the smart lift.
     static func toned(_ image: CIImage, _ t: Tone, _ p: Paper = Paper(), wide: Bool = false,
-                      local: CIImage? = nil) -> CIImage {
+                      local: CIImage? = nil, clean: CIImage? = nil) -> CIImage {
         guard t != Tone() || p.enabled || local != nil else { return image }
         let l = t.levels
         func v3(_ a: Float, _ b: Float, _ c: Float) -> CIVector {
@@ -156,7 +157,7 @@ enum Pipeline {
         }
         let g = t.gain
         let cdl = p.look.cdl
-        let guide = (t.highlights != 0 || t.shadows != 0 || local != nil) ? toneGuide(image, gain: g) : identityGuide(image.extent)
+        let guide = (t.highlights != 0 || t.shadows != 0 || local != nil) ? toneGuide(clean ?? image, gain: g) : identityGuide(image.extent)
         return Kernels.tone.apply(extent: image.extent, arguments: [
             image,
             guide,
@@ -173,7 +174,9 @@ enum Pipeline {
                      w: CGFloat(cdl.offset)),
             CIVector(x: CGFloat(cdl.power), y: CGFloat(cdl.saturation)),
             CIVector(x: wide ? 1 : 0, y: CGFloat(highlightSlope(gain: g) - 1)),
-            local ?? CIImage(color: .black).cropped(to: image.extent)
+            local ?? CIImage(color: .black).cropped(to: image.extent),
+            clean ?? image,
+            NSNumber(value: clean == nil ? 0 : 1)
         ]) ?? image
     }
 
@@ -290,14 +293,20 @@ enum Pipeline {
     ///
     /// Wide-gamut frames (`EditRecipe.isWide`) end with a soft fit into the colour space of
     /// `output`, so the preview shows what that export will contain.
+    ///
+    /// `clean`: the ShadowCleaner copy of the same decode, framed the same way. Until it is ready the
+    /// smart Shadows work on the picture itself, with its noise.
     static func positive(_ framed: CIImage, _ r: EditRecipe, detailScale: CGFloat,
-                         sourceSize: CGSize? = nil, output: ExportSettings.Format) -> CIImage {
+                         sourceSize: CGSize? = nil, clean: CIImage? = nil,
+                         output: ExportSettings.Format) -> CIImage {
         let masks = activeLayerMasks(r.layers, extent: framed.extent,
                                      space: sourceSize.map { LayerSpace(geometry: r.geometry, sourceSize: $0) })
         let exposed = locallyExposed(inverted(framed, r), masks)
+        let quiet = r.liftsShadows ? clean.map { locallyExposed($0, masks) } ?? exposed : nil
         let toned = locallySaturated(
             presenced(colorMixed(locallyCurved(curved(toned(exposed, r.tone, r.paper, wide: r.isWide,
-                                                                local: localTone(masks, extent: framed.extent)),
+                                                                local: localTone(masks, extent: framed.extent),
+                                                                clean: quiet),
                                                           r.curves), masks),
                                  r.color, wide: r.isWide), r.presence),
             masks)
@@ -466,6 +475,11 @@ enum Kernels {
     static let localAdd: CIColorKernel = load("negLocalAdd")
     static let localBlend: CIColorKernel = load("negLocalBlend")
     static let maskOverlay: CIColorKernel = load("negMaskOverlay")
+    static let shadowSplit: CIColorKernel = load("negShadowSplit")
+    static let shadowDown: CIKernel = loadGeneral("negShadowDown")
+    static let shadowPower: CIKernel = loadGeneral("negShadowPower")
+    static let shadowShrink: CIKernel = loadGeneral("negShadowShrink")
+    static let shadowJoin: CIColorKernel = load("negShadowJoin")
 
     private static func loadGeneral(_ name: String) -> CIKernel {
         guard let url = Bundle.main.url(forResource: "default", withExtension: "metallib"),

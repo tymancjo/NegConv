@@ -56,6 +56,7 @@ extension AppModel {
         let r = recipe
         return ThumbnailRenderer.render(Pipeline.positive(Pipeline.framed(decode.image, r), r, detailScale: 0,
                                                                   sourceSize: decode.image.extent.size,
+                                                                  clean: decode.clean.map { Pipeline.framed($0, r) },
                                                                   output: .jpeg))
     }
 

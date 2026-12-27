@@ -113,6 +113,13 @@ struct ExposureSection: View {
                         range: -1...1, format: "%+.0f", scale: 100)
             ValueSlider(title: "Shadows", value: $model.recipe.tone.shadows,
                         range: -1...1, format: "%+.0f", scale: 100)
+            if model.recipe.isPositive, model.recipe.raisesShadows {
+                Picker("Shadow lift", selection: $model.recipe.shadowStyle) {
+                    ForEach(ShadowStyle.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .help("Smart opens even deep blacks (up to about 5 EV) and removes noise and stray light where it lifts. Classic is how Shadows worked before 1.6; photos edited then stay on it.")
+            }
 
             HStack {
                 Text("White Balance")
@@ -137,7 +144,7 @@ struct ExposureSection: View {
             InspectorHeader("Exposure & White Balance")
         } footer: {
             Text(model.recipe.isWide
-                 ? "Linear-light gain, applied before the base curve. Highlights at −100 brings everything the sensor recorded back below white, at any exposure; Shadows and brighter Highlights shift by up to 1.5 EV. Both judge local brightness, so texture inside a sky or shadow keeps its contrast. Temperature and Tint here are fine trims on top of the RAW white balance above."
+                 ? "Linear-light gain, applied before the base curve. Highlights at −100 brings everything the sensor recorded back below white, at any exposure; raised Shadows open even deep blacks and clean their noise. Both judge local brightness, so texture inside a sky or shadow keeps its contrast. Temperature and Tint here are fine trims on top of the RAW white balance above."
                  : model.recipe.isPositive
                  ? "Linear-light gain, applied before the base curve. Highlights / Shadows shift bright / dark areas by up to ±1.5 EV, judged on local brightness, so texture inside a sky or shadow keeps its contrast. Temperature and Tint here are fine trims on top of the RAW white balance above."
                  : "Linear-light gain, applied before the paper curve. Highlights / Shadows shift bright / dark areas by up to ±1.5 EV, judged on local brightness, so texture inside a sky or shadow keeps its contrast.")

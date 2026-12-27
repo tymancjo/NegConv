@@ -86,6 +86,7 @@ final class AppModel {
                rollDecode.forFrame(oldValue[sel] ?? EditRecipe()) != rollDecode.forFrame(recipes[sel] ?? EditRecipe()) {
                 scheduleDecode(debounce: true)
             }
+            if let sel = selection, changed.contains(sel) { ensureCleanShadows() }
         }
     }
 
@@ -380,21 +381,27 @@ final class AppModel {
             // Whole frame, as a positive if possible, so horizons/verticals are easy to see.
             let full = Pipeline.straightened(Pipeline.oriented(Pipeline.spotted(decode.image, recipe.spots), g), g)
             guard recipe.isRenderable, !showNegative else { return full }
-            return Pipeline.positive(full, displayRecipe, detailScale: CGFloat(decode.scale),
+            let clean = decode.clean.map {
+                Pipeline.straightened(Pipeline.oriented(Pipeline.spotted($0, recipe.spots), g), g)
+            }
+            return Pipeline.positive(full, displayRecipe, detailScale: CGFloat(decode.scale), clean: clean,
                                      output: exportSettings.format)
         case .none, .whiteBalance, .spot, .colorPick, .mask:
-            return processed(decode.image, scale: CGFloat(decode.scale), clip: clip)
+            return processed(decode, scale: CGFloat(decode.scale), clip: clip)
         }
     }
 
     /// Geometry + inversion + tone (unless showing the negative). Resolution-independent, so it
     /// is used for the preview and for the full-res loupe alike. `scale` = decode scale of
     /// `linear` (1 = full resolution), so the sharpening radius matches the export.
-    private func processed(_ linear: CIImage, scale: CGFloat, clip: Bool) -> CIImage {
+    private func processed(_ decode: DecodedRaw, scale: CGFloat, clip: Bool) -> CIImage {
+        let linear = decode.image
         let cropped = Pipeline.framed(linear, recipe)
         if showNegative || showsAppleDefault || !recipe.isRenderable { return cropped }
         var positive = Pipeline.positive(cropped, displayRecipe, detailScale: scale,
-                                         sourceSize: linear.extent.size, output: exportSettings.format)
+                                         sourceSize: linear.extent.size,
+                                         clean: decode.clean.map { Pipeline.framed($0, recipe) },
+                                         output: exportSettings.format)
         if showMask, tool == .mask, let layer = selectedLayer {
             positive = Pipeline.maskOverlay(positive, layer: layer,
                                             space: LayerSpace(geometry: recipe.geometry,
@@ -440,9 +447,10 @@ final class AppModel {
     /// also works when the image is shown in B&W.
     func pickColorBand(at p: CGPoint) {
         guard let decode = currentDecode, recipe.isRenderable else { return }
+        let linear = Pipeline.inverted(Pipeline.framed(decode.image, recipe), recipe)
+        let clean = recipe.liftsShadows ? decode.clean.map { Pipeline.framed($0, recipe) } ?? linear : nil
         let positive = Pipeline.curved(
-            Pipeline.toned(Pipeline.inverted(Pipeline.framed(decode.image, recipe), recipe),
-                           recipe.tone, recipe.paper, wide: recipe.isWide),
+            Pipeline.toned(linear, recipe.tone, recipe.paper, wide: recipe.isWide, clean: clean),
             recipe.curves)
         guard let lin = Analyzer.average(positive, around: p) else { return }
         // γ-encode like the kernel, then HSV.
@@ -852,6 +860,7 @@ final class AppModel {
         if o.exposure {
             r.tone.highlights = s.tone.highlights
             r.tone.shadows = s.tone.shadows
+            if s.isPositive, s.raisesShadows { r.shadowStyle = s.shadowStyle }
         }
         if o.levels { r.tone.levels = s.tone.levels }
         if o.colorMix { r.color = s.color }
@@ -864,6 +873,7 @@ final class AppModel {
         else if o.mode, s.source != target.source { r = Self.switched(r, to: r.source) }
         if o.curves { r.curves = s.curves }
         if o.layers { r.layers = s.layers.map { var l = $0; l.id = UUID(); return l } }
+        if o.layers, s.isPositive, s.layers.contains(where: { $0.shadows > 0 }) { r.shadowStyle = s.shadowStyle }
         if o.shootingData {
             r.meta.lens = s.meta.lens
             r.meta.aperture = s.meta.aperture
@@ -893,6 +903,7 @@ final class AppModel {
     /// Changes whenever the displayed pixels may have changed; drives `.task(id:)`.
     struct HistogramKey: Equatable {
         var decodeID: UUID?
+        var isClean: Bool
         var recipe: EditRecipe
         var showNegative: Bool
         var showBefore: Bool
@@ -902,7 +913,8 @@ final class AppModel {
     }
 
     var histogramKey: HistogramKey {
-        HistogramKey(decodeID: currentDecode?.id, recipe: recipe.rendering, showNegative: showNegative,
+        HistogramKey(decodeID: currentDecode?.id, isClean: currentDecode?.clean != nil,
+                     recipe: recipe.rendering, showNegative: showNegative,
                      showBefore: showBefore, showReference: showReferenceFlash && referenceImage != nil,
                      tool: tool, output: exportSettings.format)
     }
@@ -923,6 +935,8 @@ final class AppModel {
     @ObservationIgnored private var fullResKey: FullResKey?
     @ObservationIgnored private var fullResLoadedKey: FullResKey?
     @ObservationIgnored private var fullResTask: Task<Void, Never>?
+    /// Decodes whose noise-free copy is being made.
+    @ObservationIgnored private var cleaning = Set<UUID>()
 
     private struct FullResKey: Equatable {
         let url: URL
@@ -967,10 +981,10 @@ final class AppModel {
     private var detailSource: (image: CIImage, scale: CGFloat, isFull: Bool)? {
         if let fullRes, let have = fullResLoadedKey, let want = currentKey,
            have.differsOnlyInNoiseReduction(from: want) {
-            return (processed(fullRes.image, scale: CGFloat(fullRes.scale), clip: showClipping), 1, true)
+            return (processed(fullRes, scale: CGFloat(fullRes.scale), clip: showClipping), 1, true)
         }
         guard let decode = currentDecode else { return nil }
-        return (processed(decode.image, scale: CGFloat(decode.scale), clip: showClipping),
+        return (processed(decode, scale: CGFloat(decode.scale), clip: showClipping),
                 CGFloat(decode.scale), false)
     }
 
@@ -1142,16 +1156,34 @@ final class AppModel {
             defer { if fullResKey == key { isLoadingFullRes = false } }
             do {
                 if delay > .zero { try await Task.sleep(for: delay) }
-                let result = try await decoder.decode(url: key.url, settings: key.settings,
+                var result = try await decoder.decode(url: key.url, settings: key.settings,
                                                       mode: key.mode, maxLongEdge: nil)
+                try Task.checkCancellation()
+                if recipe.liftsShadows, key.mode == .neutralLinear { result.clean = await result.cleaned() }
                 guard !Task.isCancelled, fullResKey == key else { return }
                 fullResLoadedKey = key
                 fullRes = result
+                ensureCleanShadows()
             } catch {
                 guard !Task.isCancelled, fullResKey == key else { return }
                 fullResKey = nil            // allow another try
                 isLoadingFullRes = false
                 errorMessage = "Full-resolution decode failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Make the noise-free copies smart Shadows need, in the background, when the slider is first
+    /// raised. Until they are there the lift shows with its noise (well under a second).
+    private func ensureCleanShadows() {
+        guard recipe.liftsShadows, !showsAppleDefault else { return }
+        for path in [\AppModel.preview, \AppModel.fullRes] {
+            guard let decode = self[keyPath: path], decode.url == selection, decode.clean == nil,
+                  cleaning.insert(decode.id).inserted else { continue }
+            Task {
+                let clean = await decode.cleaned()
+                cleaning.remove(decode.id)
+                if self[keyPath: path]?.id == decode.id { self[keyPath: path]?.clean = clean }
             }
         }
     }
@@ -1916,7 +1948,12 @@ final class AppModel {
         let framed = Pipeline.framed(linear, r)
         // No sharpening: the reference flash is for comparing colour and tone, and this decode's
         // scale isn't known here.
+        let clean: CIImage? = r.liftsShadows ? await Task.detached(priority: .userInitiated) { [url = key.url] in
+            ShadowCleaner.clean(linear, scale: 0, iso: ShadowCleaner.iso(of: url))
+        }.value : nil
+        guard !Task.isCancelled else { return }
         let positive = Pipeline.positive(framed, r, detailScale: 0, sourceSize: linear.extent.size,
+                                         clean: clean.map { Pipeline.framed($0, r) },
                                          output: key.output)
         guard let cg = RenderEngine.previewContext.createCGImage(
             positive, from: positive.extent, format: .RGBAh,
@@ -2080,10 +2117,13 @@ final class AppModel {
             defer { if myGeneration == generation { isDecoding = false } }
 
             do {
-                let result = try await decoder.decode(url: url, settings: settings, mode: mode,
+                var result = try await decoder.decode(url: url, settings: settings, mode: mode,
                                                       maxLongEdge: Self.previewLongEdge)
                 guard !Task.isCancelled else { return }
+                if recipe.liftsShadows, mode == .neutralLinear { result.clean = await result.cleaned() }
+                guard !Task.isCancelled else { return }
                 preview = result
+                ensureCleanShadows()
                 errorMessage = nil
                 // Base RGB depends on the decode settings: re-measure on every new decode.
                 if mode == .neutralLinear { refreshInversion(for: url) }
@@ -2268,8 +2308,9 @@ extension AppModel {
         guard let decode = preview, decode.url == selection, recipe.isRenderable else { return }
         var r = recipe
         r.tone.levels.master = ChannelLevels()
-        let toned = Pipeline.toned(Pipeline.inverted(Pipeline.framed(decode.image, r), r),
-                                   r.tone, r.paper, wide: r.isWide)
+        let linear = Pipeline.inverted(Pipeline.framed(decode.image, r), r)
+        let clean = r.liftsShadows ? decode.clean.map { Pipeline.framed($0, r) } ?? linear : nil
+        let toned = Pipeline.toned(linear, r.tone, r.paper, wide: r.isWide, clean: clean)
         guard let pts = Analyzer.autoLevels(toned) else { return }
         // Endpoints are measured in the master's INPUT space, so each is independent of the other.
         if black { recipe.tone.levels.master.black = min(max(pts.black, -0.2), 0.6) }

@@ -22,6 +22,17 @@ struct DecodedRaw {
     /// The camera's as-shot white balance, as CIRAWFilter reads it (Kelvin, tint).
     var asShotTemperature: Float = 5500
     var asShotTint: Float = 0
+    /// The pixels behind `image` (shared, not a copy).
+    var bitmap: CGImage?
+    /// Noise-free copy for smart Shadows, once a frame needs it (ShadowCleaner).
+    var clean: CIImage?
+
+    func cleaned() async -> CIImage? {
+        let image = image, bitmap = bitmap, scale = CGFloat(scale), url = url
+        return await Task.detached(priority: .userInitiated) {
+            ShadowCleaner.clean(image, bitmap: bitmap, scale: scale, iso: ShadowCleaner.iso(of: url))
+        }.value
+    }
 }
 
 enum RawDecodeError: LocalizedError {
@@ -82,7 +93,7 @@ actor RawDecoder {
             return DecodedRaw(url: url, image: p.image, nativeSize: p.size, scale: Float(p.scale),
                               camera: Self.cameraModel(Panorama.metadataSource(url)),
                               seconds: Date().timeIntervalSince(start),
-                              asShotTemperature: p.asShot.temperature, asShotTint: p.asShot.tint)
+                              asShotTemperature: p.asShot.temperature, asShotTint: p.asShot.tint, bitmap: p.bitmap)
         }
 
         let filter: CIRAWFilter
@@ -128,7 +139,8 @@ actor RawDecoder {
                           camera: cachedCamera,
                           seconds: Date().timeIntervalSince(start),
                           asShotTemperature: asShot.temperature,
-                          asShotTint: asShot.tint)
+                          asShotTint: asShot.tint,
+                          bitmap: cg)
     }
 
     // MARK: - Private
@@ -185,7 +197,7 @@ actor RawDecoder {
     /// get the same white balance: with "as shot", the reference frame's.
     static func panorama(url: URL, settings: DecodeSettings, maxLongEdge: CGFloat?,
                          open: (URL) throws -> OpenFilter = openFilter) throws
-        -> (image: CIImage, size: CGSize, scale: Double, asShot: (temperature: Float, tint: Float)) {
+        -> (image: CIImage, bitmap: CGImage, size: CGSize, scale: Double, asShot: (temperature: Float, tint: Float)) {
         let pano = try Panorama.load(url)
         let urls = pano.urls(besides: url)
         for u in urls where !FileManager.default.fileExists(atPath: u.path) {
@@ -208,7 +220,7 @@ actor RawDecoder {
                 stitched, from: stitched.extent, format: .RGBAh,
                 colorSpace: RenderEngine.workingSpace, deferred: false)
         else { throw RawDecodeError.renderFailed(url) }
-        return (CIImage(cgImage: cg, options: [.colorSpace: RenderEngine.workingSpace]), pano.size, scale,
+        return (CIImage(cgImage: cg, options: [.colorSpace: RenderEngine.workingSpace]), cg, pano.size, scale,
                 (asShot.temperature, asShot.tint))
     }
 

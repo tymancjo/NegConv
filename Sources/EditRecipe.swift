@@ -477,6 +477,16 @@ struct Spot: Codable, Equatable, Identifiable {
     }
 }
 
+/// How raised Shadows open a digital photo. Stored in recipes.
+enum ShadowStyle: String, Codable, CaseIterable, Identifiable {
+    /// Lifts the more the deeper, and removes noise and stray light where it lifts.
+    case smart
+    /// Up to +1.5 EV around −2.5 EV, noise included (before 1.6).
+    case classic
+    var id: String { rawValue }
+    var title: String { self == .smart ? "Smart" : "Classic" }
+}
+
 /// Per-image, non-destructive edit state. Saved as a JSON sidecar
 /// (`<name>.NEF.negconv.json`) from milestone 6.
 struct EditRecipe: Codable, Equatable {
@@ -503,6 +513,13 @@ struct EditRecipe: Codable, Equatable {
     /// Positive frames: primaries the base curve and the colour mixer work in. Rec. 2020 comes
     /// with the 1.5 highlight roll-off and gamut fit; sRGB is the rendering up to 1.4.
     var toneSpace: InversionSpace = .rec2020
+
+    /// Positive frames: how raised Shadows work. Classic is the rendering up to 1.5.
+    var shadowStyle: ShadowStyle = .smart
+
+    /// Raised Shadows, global or in a layer, need the clean copy of the decode (ShadowCleaner).
+    var liftsShadows: Bool { isPositive && shadowStyle == .smart && raisesShadows }
+    var raisesShadows: Bool { tone.shadows > 0 || layers.contains { $0.isActive && $0.shadows > 0 } }
 
     /// Rendered with the 1.5 positive pipeline.
     var isWide: Bool { isPositive && toneSpace == .rec2020 }
@@ -611,9 +628,12 @@ extension EditRecipe {
                   source: c.value(.source, d.source),
                   rawWhiteBalance: c.value(.rawWhiteBalance, d.rawWhiteBalance),
                   denoise: c.value(.denoise, d.denoise),
-                  toneSpace: c.value(.toneSpace, InversionSpace.srgb))      // before 1.5
+                  toneSpace: c.value(.toneSpace, InversionSpace.srgb),      // before 1.5
+                  shadowStyle: c.value(.shadowStyle, d.shadowStyle))
         // Written before 1.5 but never edited (e.g. by Set Whole Roll to Positive): no look to keep.
         if isPositive, !c.contains(.toneSpace), isUntouched { toneSpace = .rec2020 }
+        // Before 1.6: frames with raised Shadows keep their look, for the others nothing changes.
+        if !c.contains(.shadowStyle), isPositive, raisesShadows { shadowStyle = .classic }
     }
 }
 
@@ -686,6 +706,7 @@ extension EditRecipe {
         a.inversion = Inversion(); b.inversion = Inversion()
         a.version = 0; b.version = 0
         a.toneSpace = .rec2020; b.toneSpace = .rec2020
+        a.shadowStyle = .smart; b.shadowStyle = .smart
         return a == b
     }
 

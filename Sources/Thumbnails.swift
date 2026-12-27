@@ -192,8 +192,10 @@ enum ThumbnailRenderer {
               let r = AppModel.measuredInversion(i.recipe, on: linear, rollBase: i.rollBase,
                                                  roll: i.analysis)
         else { return nil }
+        let clean = r.liftsShadows ? ShadowCleaner.clean(linear, scale: 0, iso: ShadowCleaner.iso(of: url)) : nil
         return render(Pipeline.positive(Pipeline.framed(linear, r), r, detailScale: 0,
-                                                  sourceSize: linear.extent.size, output: .jpeg))
+                                        sourceSize: linear.extent.size,
+                                        clean: clean.map { Pipeline.framed($0, r) }, output: .jpeg))
     }
 
     /// Downsize in linear light (Lanczos), then encode once to 8-bit sRGB for display.
