@@ -275,7 +275,7 @@ struct ContentView: View {
                                      })) {
                     Label("Layers", systemImage: "square.2.layers.3d")
                 }
-                .help("Local adjustments: gradient and radial masks (M shows the mask)")
+                .help("Local adjustments: gradient, radial, brightness and colour masks (M shows the mask)")
                 .disabled(!model.recipe.isRenderable)
                 Toggle(isOn: toolBinding(.sampleBase)) {
                     Label("Sample Film Base", systemImage: "eyedropper")

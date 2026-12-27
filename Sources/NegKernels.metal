@@ -174,7 +174,7 @@ float4 negInvert(sample_t s, float3 base, float3 dWhite, float3 slope, float lbp
 float4 negTone(sample_t s, sample_t guide, float3 gain,
                float3 cBlack, float3 cWhite, float3 cGamma,
                float3 master /* x = black, y = white, z = gamma */,
-               float4 paper, float2 soft, float2 hs /* x = highlights, y = shadows */,
+               float4 paper, float2 soft, float3 sliders /* highlights, shadows, contrast */,
                float4 agxSlopeOffset, float2 agxPowSat,
                float2 wide /* x = 1: Rec. 2020 rendering, y = highlight slope − 1 */,
                sample_t local /* layers: Σ mask · (highlights, shadows, contrast) */,
@@ -182,7 +182,8 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
                float smart /* 1 = raised shadows use it */) {
     float3 lin = unpremul(s) * gain;
     // Layers add to the global sliders where their mask is, so both use one brightness map.
-    hs = clamp(hs + local.rg, float2(-1.0), float2(1.0));
+    float2 hs = clamp(sliders.xy + local.rg, float2(-1.0), float2(1.0));
+    float contrast = sliders.z + local.b;
     // Highlights / shadows: one exposure change per pixel (same gain on R, G, B, so hue and
     // saturation ratios are kept), weighted by the LOCAL brightness in EV from mid-grey —
     // the edge-aware brightness map `base` from the guided filter (see negToneGuide):
@@ -228,13 +229,13 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
             lin *= exp2(dh + 1.5 * hs.y * ws);
         }
     }
-    // Layer contrast: slope 2^(0.8 · c) in log light around the scene brightness that the base
+    // Contrast: slope 2^(0.8 · c) in log light around the scene brightness that the base
     // curve shows as mid-grey, one gain for R, G, B (colour ratios kept). Before the curve, so
     // raised highlights still roll off. Constant gain beyond ±5 EV: deep-shadow noise isn't
     // stretched.
-    if (local.b != 0.0) {
+    if (contrast != 0.0) {
         float ev = toneEV(lin) + (paper.x > 0.5 ? paper.w * 1.44269504 : 0.0);
-        lin *= exp2(clamp(ev, -5.0, 5.0) * (exp2(0.8 * clamp(local.b, -1.5, 1.5)) - 1.0));
+        lin *= exp2(clamp(ev, -5.0, 5.0) * (exp2(0.8 * clamp(contrast, -1.5, 1.5)) - 1.0));
     }
     if (paper.x > 1.5) {
         // AgX base curve (positive frames); paper.w = same input offset as the filmic curve.
@@ -460,7 +461,7 @@ float4 negPanoMerge(coreimage::sample_t detail, coreimage::sample_t tones) {
 // MARK: - Local adjustment layers
 
 /// Mask of one layer, generated from the destination pixel position (framed-image pixels).
-/// g0/g1: geometry (see Pipeline.layerMask), g2 = (kind 0 linear / 1 radial, invert, opacity).
+/// g0/g1: geometry (see Pipeline.layerMask), g2 = (kind 0 linear / 1 radial / 2 whole picture, invert, opacity).
 /// Linear: full effect up to point a, smooth fade to zero at point b (smoothstep: no visible
 /// band at either end of the transition, like a good graduated filter).
 /// Radial: ellipse given by its centre and two perpendicular semi-axis vectors; the soft edge
@@ -472,6 +473,8 @@ float4 negLayerMask(float4 g0, float4 g1, float4 g2, coreimage::destination dest
         float2 a = g0.xy, d = g0.zw - g0.xy;
         float t = dot(p - a, d) / max(dot(d, d), 1.0e-6);
         m = 1.0 - smoothstep(0.0, 1.0, t);
+    } else if (g2.x > 1.5) {
+        m = 1.0;
     } else {
         float2 d = p - g0.xy;
         float u = dot(d, g0.zw) / max(dot(g0.zw, g0.zw), 1.0e-6);
@@ -482,6 +485,62 @@ float4 negLayerMask(float4 g0, float4 g1, float4 g2, coreimage::destination dest
     }
     if (g2.y > 0.5) m = 1.0 - m;
     m *= g2.z;
+    return float4(m, m, m, 1.0);
+}
+
+/// Brightness and colour of the (lightly blurred) picture for masks, before any local change:
+///   r = lightness L* / 100 after exposure, white balance and the base curve, as the eye sees it
+///   g, b = OkLab a, b relative to the lightness: direction = hue, length = saturation, both
+///          independent of the exposure
+/// r is stored minus 0.5, so all three lie around zero, where half floats are precise.
+float4 negMaskInput(coreimage::sample_t s, float3 gain, float4 paper, float2 soft,
+                    float4 agxSlopeOffset, float2 agxPowSat) {
+    float3 lin = unpremul(s) * gain;
+    float Y = dot(max(lin, float3(0.0)), float3(0.2126, 0.7152, 0.0722));
+    if (paper.x > 1.5) {
+        Y = dot(agxTone(float3(Y * exp(paper.w)), agxSlopeOffset, agxPowSat), float3(0.2126, 0.7152, 0.0722));
+    } else if (paper.x > 0.5) {
+        Y = filmicTone(float3(Y), paper, soft).x;
+    }
+    Y = max(Y, 0.0);
+    float v = Y > 0.008856 ? 1.16 * pow(Y, 1.0 / 3.0) - 0.16 : 9.033 * Y;
+    float3 lab = linearSRGBToOklab(lin);
+    float2 c = lab.yz / (max(lab.x, 0.0) + 0.1);
+    return float4(clamp(v, 0.0, 1.0) - 0.5, clamp(c, float2(-0.5), float2(0.5)), 1.0);
+}
+
+float4 negMaskProducts(coreimage::sample_t s) { return float4(s.r * s.rgb, 1.0); }
+
+/// Guided filter with the lightness as guide: from the local means of the values (mean) and of
+/// lightness × value (products). Noise and fine texture are averaged out, edges stay in place.
+/// Returned as (lightness + 0.5, colour vector + 0.5), so every channel is positive.
+float4 negMaskSmooth(coreimage::sample_t s, coreimage::sample_t mean, coreimage::sample_t products, float eps) {
+    float3 cov = products.rgb - mean.r * mean.rgb;
+    float3 k = cov / (max(cov.r, 0.0) + eps);
+    return float4(mean.rgb + k * (s.r - mean.r) + float3(1.0, 0.5, 0.5), 1.0);
+}
+
+/// Limits a shape mask to a range of brightness and / or colour (image from negMaskSmooth).
+/// bright = (low, high, softness, on); colour = (hue, half width, softness, on), in radians;
+/// neutral: saturation range over which the colour range fades in. A range that reaches 0 or 100
+/// is open at that end. invert: everything but the ranges (whole-picture masks).
+float4 negMaskRange(coreimage::sample_t shape, coreimage::sample_t source, float4 bright, float4 colour,
+                    float2 neutral, float invert) {
+    float3 v = source.rgb - 0.5;
+    float m = 1.0;
+    if (bright.w > 0.5) {
+        float s = max(bright.z, 0.005);
+        if (bright.x > 0.0) m *= smoothstep(bright.x - s, bright.x, v.r);
+        if (bright.y < 1.0) m *= 1.0 - smoothstep(bright.y, bright.y + s, v.r);
+    }
+    if (colour.w > 0.5) {
+        float d = abs(atan2(v.b, v.g) - colour.x);
+        d = min(d, abs(6.2831853 - d));
+        m *= 1.0 - smoothstep(colour.y, colour.y + max(colour.z, 0.01), d);
+        m *= smoothstep(neutral.x, neutral.y, length(v.gb));
+    }
+    if (invert > 0.5) m = 1.0 - m;
+    m *= shape.r;
     return float4(m, m, m, 1.0);
 }
 

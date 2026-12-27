@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Inspector: local adjustment layers (graduated and radial masks).
+/// Inspector: local adjustment layers (graduated, radial and whole-picture masks, limited by brightness and colour).
 struct LayersSection: View {
     @Environment(AppModel.self) private var model
     @AppStorage("layerCurveExpanded") private var curveExpanded = false
@@ -10,14 +10,10 @@ struct LayersSection: View {
 
         Section {
             HStack {
-                Button { model.addLayer(.linear) } label: {
-                    Label("Gradient", systemImage: "square.tophalf.filled")
+                ViewThatFits(in: .horizontal) {
+                    addButtons.labelStyle(.titleAndIcon)
+                    addButtons.labelStyle(.titleOnly)
                 }
-                .help("Graduated filter: full effect at ●, fading out by ○")
-                Button { model.addLayer(.radial) } label: {
-                    Label("Radial", systemImage: "circle.dashed.inset.filled")
-                }
-                .help("Elliptical mask with a soft edge")
                 Spacer()
                 Menu {
                     Button("Duplicate") { model.duplicateSelectedLayer() }
@@ -40,11 +36,29 @@ struct LayersSection: View {
         } header: {
             InspectorHeader("Layers")
         } footer: {
-            Text("Local exposure and colour, like burning, dodging and filtering under the enlarger. Applied in linear light before the paper curve, so burned-in skies roll off naturally. Highlights and Shadows add to the global sliders; the layer curve comes after the global curves, and its end points work as black and white levels. M shows the mask.")
+            Text("Local exposure and colour, like burning, dodging and filtering under the enlarger. Applied in linear light before the paper curve, so burned-in skies roll off naturally. Highlights and Shadows add to the global sliders; the layer curve comes after the global curves, and its end points work as black and white levels. Brightness and Colour narrow the mask, for example to the dark parts of a gradient; they are measured before any layer, so a layer never moves its own mask. M shows the mask.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .disabled(!model.recipe.isRenderable)
+    }
+
+    private var addButtons: some View {
+        HStack {
+            Button { model.addLayer(.linear) } label: {
+                Label("Gradient", systemImage: LayerMask.Kind.linear.symbol)
+            }
+            .help("Graduated filter: full effect at ●, fading out by ○")
+            Button { model.addLayer(.radial) } label: {
+                Label("Radial", systemImage: LayerMask.Kind.radial.symbol)
+            }
+            .help("Elliptical mask with a soft edge")
+            Button { model.addLayer(.full) } label: {
+                Label("Full", systemImage: LayerMask.Kind.full.symbol)
+            }
+            .help("The whole picture, to be narrowed by brightness or colour")
+        }
+        .fixedSize()
     }
 
     private func row(_ layer: AdjustLayer) -> some View {
@@ -59,7 +73,7 @@ struct LayersSection: View {
                 }))
                 .labelsHidden()
                 .toggleStyle(.checkbox)
-            Image(systemName: layer.mask.kind == .linear ? "square.tophalf.filled" : "circle.dashed.inset.filled")
+            Image(systemName: layer.mask.kind.symbol)
                 .foregroundStyle(.secondary)
             Text(layer.name)
                 .lineLimit(1)
@@ -77,6 +91,7 @@ struct LayersSection: View {
 
     private func summary(_ l: AdjustLayer) -> String {
         var parts: [String] = []
+        if l.mask.hasRanges { parts.append("Range") }
         if l.exposureEV != 0 { parts.append(String(format: "%+.2f EV", l.exposureEV)) }
         if l.hasTone { parts.append("Tone") }
         if !l.curves.isIdentity { parts.append("Curve") }
@@ -93,6 +108,14 @@ struct LayersSection: View {
                         model.recipe.layers[i].curves = c
                     }
                 })
+    }
+
+    private func invertHelp(_ kind: LayerMask.Kind) -> String {
+        switch kind {
+        case .linear: "Swap the full-effect and clear ends"
+        case .radial: "Adjust outside the ellipse (vignette-style)"
+        case .full: "Everything except the chosen brightness and colour"
+        }
     }
 
     @ViewBuilder
@@ -133,12 +156,13 @@ struct LayersSection: View {
                         range: 0...1, format: "", scale: 100, defaultValue: LayerMask().feather,
                         scaledFormat: "%.0f %%")
         }
+        MaskRangeControls(mask: $model.recipe.layers[i].mask)
         HStack {
             Toggle(layer.mask.kind == .radial ? "Outside" : "Invert",
                    isOn: $model.recipe.layers[i].mask.invert)
                 .toggleStyle(.checkbox)
-                .help(layer.mask.kind == .radial ? "Adjust outside the ellipse (vignette-style)"
-                                                 : "Swap the full-effect and clear ends")
+                .disabled(layer.mask.kind == .full && !layer.mask.hasRanges)
+                .help(invertHelp(layer.mask.kind))
             Toggle("Show Mask (M)", isOn: Binding(
                 get: { model.showMask && model.tool == .mask },
                 set: { on in

@@ -20,6 +20,8 @@ struct LayerOverlay: View {
     }
 
     @State private var drag: DragState?
+    /// The crosshair cursor of the range picker is on.
+    @State private var picking = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -31,11 +33,26 @@ struct LayerOverlay: View {
                             .allowsHitTesting(false)
                     }
                 }
-                if let layer = model.selectedLayer {
+                if let layer = model.selectedLayer, model.maskPick == nil {
                     shape(layer.mask, selected: true)
                         .clipShape(RectShape(rect: img))
                     handles(layer.mask)
                 }
+            }
+
+            if let pick = model.maskPick {
+                Color.white.opacity(0.001)
+                    .onTapGesture(coordinateSpace: .local) { p in
+                        guard let n = model.framedNormalized(fromView: p, viewSize: viewSize),
+                              CGRect(x: 0, y: 0, width: 1, height: 1).contains(n) else { return }
+                        model.pickMaskRange(pick, at: n)
+                    }
+                    .onHover { inside in
+                        guard inside != picking else { return }
+                        picking = inside
+                        if inside { NSCursor.crosshair.push() } else { NSCursor.pop() }
+                    }
+                    .onDisappear { if picking { NSCursor.pop(); picking = false } }
             }
 
             Text(hint)
@@ -49,10 +66,16 @@ struct LayerOverlay: View {
     }
 
     private var hint: String {
-        guard let l = model.selectedLayer else { return "Add a Gradient or Radial layer in the Inspector  ·  Return done" }
+        guard let l = model.selectedLayer else { return "Add a Gradient, Radial or Full layer in the Inspector  ·  Return done" }
+        switch model.maskPick {
+        case .brightness: return "Click the brightness this layer should work on  ·  Esc cancel"
+        case .colour: return "Click the colour this layer should work on  ·  Esc cancel"
+        case nil: break
+        }
         switch l.mask.kind {
         case .linear: return "Drag ● full effect  ·  ○ fade end  ·  ◆ move  ·  M show mask  ·  ⌫ delete  ·  Return done"
         case .radial: return "Drag ◆ move  ·  ● size & angle  ·  ○ width  ·  M show mask  ·  ⌫ delete  ·  Return done"
+        case .full: return "Whole picture: narrow it by Brightness or Colour  ·  M show mask  ·  ⌫ delete  ·  Return done"
         }
     }
 
@@ -123,6 +146,8 @@ struct LayerOverlay: View {
                 }
             }
             .allowsHitTesting(false)
+        case .full:
+            EmptyView()
         }
     }
 
@@ -145,6 +170,8 @@ struct LayerOverlay: View {
             diamond.position(s.a).gesture(dragGesture(.move, startView: s.a, mask: m))
             knob(filled: true).position(s.b).gesture(dragGesture(.b, startView: s.b, mask: m))
             knob(filled: false).position(s.axis2).gesture(dragGesture(.axis2, startView: s.axis2, mask: m))
+        case .full:
+            EmptyView()
         }
     }
 

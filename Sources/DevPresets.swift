@@ -90,7 +90,7 @@ struct PasteOptionsForm: View {
         }
         VStack(alignment: .leading, spacing: 6) {
             Text("Tone").font(.subheadline).foregroundStyle(.secondary)
-            Toggle("Exposure, highlights and shadows", isOn: $options.exposure)
+            Toggle("Exposure, contrast, highlights and shadows", isOn: $options.exposure)
             Toggle("White balance", isOn: $options.whiteBalance)
             Toggle("Paper / base curve", isOn: $options.paper)
             Toggle("Levels", isOn: $options.levels)

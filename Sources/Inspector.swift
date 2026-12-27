@@ -109,6 +109,8 @@ struct ExposureSection: View {
         Section {
             ValueSlider(title: "Exposure", value: $model.recipe.tone.exposureEV,
                         range: -3...3, format: "%+.2f EV")
+            ValueSlider(title: "Contrast", value: $model.recipe.tone.contrast,
+                        range: -1...1, format: "%+.0f", scale: 100)
             ValueSlider(title: "Highlights", value: $model.recipe.tone.highlights,
                         range: -1...1, format: "%+.0f", scale: 100)
             ValueSlider(title: "Shadows", value: $model.recipe.tone.shadows,

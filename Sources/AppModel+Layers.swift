@@ -15,7 +15,7 @@ extension AppModel {
 
     /// New layer with a default shape in the visible frame. Linear: a graduated filter, full
     /// effect at the top edge fading out by the middle (the classic sky ND). Radial: a centred
-    /// ellipse over ~60 % of the frame.
+    /// ellipse over ~60 % of the frame. Full: the whole picture, to be narrowed by brightness or colour.
     func addLayer(_ kind: LayerMask.Kind) {
         guard let aspect = orientedAspect else { return }
         let g = recipe.geometry
@@ -33,6 +33,8 @@ extension AppModel {
             l.mask.a = src(0.5, 0.5)
             l.mask.b = src(0.8, 0.5)               // semi-axis = 30 % of the frame width
             l.mask.ratio = 1 / framedAspect        // … and 30 % of its height
+        case .full:
+            l.name = "Full \(n)"
         }
         recipe.layers.append(l)
         selectedLayerID = l.id
@@ -102,6 +104,7 @@ extension AppModel {
         guard tool == .mask, event.type == .keyDown else { return false }
         switch event.keyCode {
         case 51 where !event.modifierFlags.contains(.command), 117: deleteSelectedLayer(); return true        // ⌫ / ⌦
+        case 53 where maskPick != nil: maskPick = nil; return true
         case 36, 76, 53: tool = .none; return true              // Return / Enter / Esc
         default: return false
         }

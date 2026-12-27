@@ -301,6 +301,9 @@ struct Tone: Codable, Equatable {
     var highlights: Float = 0
     /// −1…+1. Exposure change for dark tones (centred ≈ 2.5 EV below mid-grey).
     var shadows: Float = 0
+    /// −1…+1. Same maths as a layer's Contrast (they add up): slope around mid-grey in log light,
+    /// before the paper / base curve.
+    var contrast: Float = 0
 
     /// Linear per-channel gain = exposure × white balance.
     var gain: SIMD3<Float> {
@@ -500,7 +503,7 @@ struct EditRecipe: Codable, Equatable {
     var presence = Presence()
     var sharpen = Sharpen()
     var spots: [Spot] = []
-    /// Local adjustment layers (graduated / radial masks), applied in order.
+    /// Local adjustment layers (graduated, radial or whole-picture masks), applied in order.
     var layers: [AdjustLayer] = []
     /// Per-frame shooting data (analog), written into exports. Not part of the rendering.
     var meta = FrameMetadata()
@@ -605,7 +608,8 @@ extension Tone {
                   tint: c.value(.tint, d.tint),
                   levels: c.value(.levels, d.levels),
                   highlights: c.value(.highlights, d.highlights),
-                  shadows: c.value(.shadows, d.shadows))
+                  shadows: c.value(.shadows, d.shadows),
+                  contrast: c.value(.contrast, d.contrast))
     }
 }
 

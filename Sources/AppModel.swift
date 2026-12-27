@@ -319,7 +319,10 @@ final class AppModel {
     /// Active interactive tool. Leaving the crop tool re-measures the auto black/white points,
     /// because they must be computed on the cropped area only.
     var tool: EditTool = .none {
-        didSet { if oldValue == .crop && tool != .crop { refreshInversion() } }
+        didSet {
+            if oldValue == .crop && tool != .crop { refreshInversion() }
+            if tool != .mask { maskPick = nil }
+        }
     }
 
     /// Bypass the inversion and show the linear negative.
@@ -330,8 +333,12 @@ final class AppModel {
     /// Output clipping overlay (J): red highlights, blue shadows, in the export's colour space.
     var showClipping = false
     /// Local adjustment layers: the one being edited, and the red mask view (M).
-    var selectedLayerID: UUID?
+    var selectedLayerID: UUID? {
+        didSet { if oldValue != selectedLayerID { maskPick = nil } }
+    }
     var showMask = false
+    /// Layer tool: the next click on the photo sets this range of the selected layer's mask.
+    var maskPick: MaskPick?
 
     /// Recipe the positive is rendered with: the real one, or "before" while `\` is held.
     private var displayRecipe: EditRecipe { showBefore ? recipe.before : recipe }
@@ -403,9 +410,11 @@ final class AppModel {
                                          clean: decode.clean.map { Pipeline.framed($0, recipe) },
                                          output: exportSettings.format)
         if showMask, tool == .mask, let layer = selectedLayer {
-            positive = Pipeline.maskOverlay(positive, layer: layer,
-                                            space: LayerSpace(geometry: recipe.geometry,
-                                                              sourceSize: linear.extent.size))
+            let space = LayerSpace(geometry: recipe.geometry, sourceSize: linear.extent.size)
+            positive = Pipeline.maskOverlay(positive, layer: layer, space: space,
+                                            source: layer.mask.hasRanges
+                                                ? Pipeline.maskSource(cropped, recipe, space)
+                                                : nil)
         }
         return clip ? Pipeline.clipWarning(positive, format: exportSettings.format) : positive
     }
@@ -426,6 +435,32 @@ final class AppModel {
         recipe.tone.temperature = wb.temperature
         recipe.tone.tint = wb.tint
         tool = .none
+    }
+
+    /// Set the brightness or colour range of the selected layer's mask from a click (normalised in
+    /// the displayed, cropped image), measured on the same smoothed picture as the mask itself.
+    func pickMaskRange(_ pick: MaskPick, at p: CGPoint) {
+        guard let decode = currentDecode, recipe.isRenderable, let i = selectedLayerIndex else { return }
+        let space = LayerSpace(geometry: recipe.geometry, sourceSize: decode.image.extent.size)
+        guard let source = Pipeline.maskSource(Pipeline.framed(decode.image, recipe), recipe, space),
+              let v = Analyzer.average(source, around: p, radiusFraction: 0.003) else {
+            errorMessage = "That spot can't be measured."
+            return
+        }
+        let sample = MaskSample(v)
+        switch pick {
+        case .brightness:
+            recipe.layers[i].mask.brightness.centre(on: sample.brightness)
+        case .colour:
+            guard sample.saturation > ColourRange.neutral.upperBound else {
+                errorMessage = "That spot is almost neutral. Pick a more colourful area."
+                return
+            }
+            recipe.layers[i].mask.colour.enabled = true
+            recipe.layers[i].mask.colour.hue = sample.hue
+        }
+        errorMessage = nil
+        maskPick = nil
     }
 
     func resetTone() { recipe.tone = Tone() }
@@ -851,7 +886,10 @@ final class AppModel {
                 r.inversion.dWhite = s.inversion.dWhite
             }
         }
-        if o.exposure { r.tone.exposureEV = s.tone.exposureEV }
+        if o.exposure {
+            r.tone.exposureEV = s.tone.exposureEV
+            r.tone.contrast = s.tone.contrast
+        }
         if o.whiteBalance {
             r.tone.temperature = s.tone.temperature
             r.tone.tint = s.tone.tint

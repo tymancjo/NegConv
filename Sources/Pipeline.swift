@@ -146,7 +146,7 @@ enum Pipeline {
 
     // MARK: Tone
 
-    /// Exposure/WB gain → highlights/shadows → optional paper (base) curve → levels, in one kernel.
+    /// Exposure/WB gain → highlights/shadows → contrast → optional paper (base) curve → levels, in one kernel.
     /// `clean`: noise-free copy of `image` (ShadowCleaner) → raised Shadows use the smart lift.
     static func toned(_ image: CIImage, _ t: Tone, _ p: Paper = Paper(), wide: Bool = false,
                       local: CIImage? = nil, clean: CIImage? = nil) -> CIImage {
@@ -169,7 +169,7 @@ enum Pipeline {
             CIVector(x: p.enabled ? (p.curve == .agx ? 2 : 1) : 0, y: CGFloat(max(p.grade, 0.05)),
                      z: CGFloat(p.lnBlack), w: CGFloat(p.offsetEV * logf(2))),
             CIVector(x: CGFloat(max(p.shoulder, 0.01)), y: CGFloat(max(p.toe, 0.01))),
-            CIVector(x: CGFloat(t.highlights), y: CGFloat(t.shadows)),
+            v3(t.highlights, t.shadows, t.contrast),
             CIVector(x: CGFloat(cdl.slope.x), y: CGFloat(cdl.slope.y), z: CGFloat(cdl.slope.z),
                      w: CGFloat(cdl.offset)),
             CIVector(x: CGFloat(cdl.power), y: CGFloat(cdl.saturation)),
@@ -299,9 +299,12 @@ enum Pipeline {
     static func positive(_ framed: CIImage, _ r: EditRecipe, detailScale: CGFloat,
                          sourceSize: CGSize? = nil, clean: CIImage? = nil,
                          output: ExportSettings.Format) -> CIImage {
-        let masks = activeLayerMasks(r.layers, extent: framed.extent,
+        let linear = inverted(framed, r)
+        // Brightness / colour ranges are measured here, before any layer, and one mask serves the
+        // picture and its clean copy, so a layer's own sliders never move its mask.
+        let masks = activeLayerMasks(r, framed: framed,
                                      space: sourceSize.map { LayerSpace(geometry: r.geometry, sourceSize: $0) })
-        let exposed = locallyExposed(inverted(framed, r), masks)
+        let exposed = locallyExposed(linear, masks)
         let quiet = r.liftsShadows ? clean.map { locallyExposed($0, masks) } ?? exposed : nil
         let toned = locallySaturated(
             presenced(colorMixed(locallyCurved(curved(toned(exposed, r.tone, r.paper, wide: r.isWide,
@@ -467,6 +470,10 @@ enum Kernels {
     static let sharpLuma: CIColorKernel = load("negSharpLuma")
     static let sharpen: CIColorKernel = load("negSharpen")
     static let layerMask: CIColorKernel = load("negLayerMask")
+    static let maskInput: CIColorKernel = load("negMaskInput")
+    static let maskProducts: CIColorKernel = load("negMaskProducts")
+    static let maskSmooth: CIColorKernel = load("negMaskSmooth")
+    static let maskRange: CIColorKernel = load("negMaskRange")
     static let localGain: CIColorKernel = load("negLocalGain")
     static let panoWarp: CIKernel = loadGeneral("negPanoWarp")
     static let panoDetail: CIColorKernel = load("negPanoDetail")
