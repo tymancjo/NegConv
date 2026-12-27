@@ -101,6 +101,10 @@ struct NegConvApp: App {
                 Button("Show Presets Folder") { model.showPresetsFolder() }
             }
             CommandMenu("Image") {
+                Button("Smart Auto") { model.smartAuto() }
+                    .keyboardShortcut("u")
+                    .disabled(!model.canSmartAuto)
+                Divider()
                 Button("Rotate Left") { model.rotateCounterClockwise() }
                     .keyboardShortcut("[")
                 Button("Rotate Right") { model.rotateClockwise() }

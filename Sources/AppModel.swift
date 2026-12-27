@@ -1412,26 +1412,56 @@ final class AppModel {
         guard let url = url ?? selection else { return }
         var fresh = (recipes[url] ?? EditRecipe()).fresh
         if Panorama.isPanorama(url), let p = try? Panorama.load(url) { fresh.geometry.crop = p.fullCrop() }
-        replaceRecipe(of: url, with: fresh, undo: undo)
+        replaceRecipe(of: url, with: fresh, undo: undo, action: "Reset Frame")
+        if url == selection {
+            showNegative = false
+            selectedLayerID = nil
+        }
     }
+
+    /// Smart Auto: a starting point for the selected digital photo (see `SmartAuto`). Sets Exposure,
+    /// Highlights, Shadows and the master black level, nothing else. Undoable with ⌘Z.
+    func smartAuto(undo: UndoManager? = NSApplication.shared.keyWindow?.undoManager) {
+        guard canSmartAuto, let url = selection, let decode = currentDecode else { return }
+        let old = recipe
+        let framed = Pipeline.framed(decode.image, old)
+        isSmartAutoRunning = true
+        Task {
+            let new = await Task.detached(priority: .userInitiated) {
+                SmartAuto.adjusted(old, linear: framed)
+            }.value
+            isSmartAutoRunning = false
+            // The user moved a slider meanwhile: their edit wins.
+            guard (recipes[url] ?? EditRecipe()) == old else { return }
+            guard let new else {
+                if url == selection { errorMessage = "Smart Auto can't measure this photo." }
+                return
+            }
+            replaceRecipe(of: url, with: new, undo: undo, action: "Smart Auto")
+        }
+    }
+
+    private(set) var isSmartAutoRunning = false
+
+    var canSmartAuto: Bool { recipe.isPositive && currentDecode != nil && !isSmartAutoRunning }
 
     /// Swap in a whole recipe. Undo and redo each put back exactly what they replaced, so
     /// edits made after a reset come back with Redo.
-    private func replaceRecipe(of url: URL, with new: EditRecipe, undo: UndoManager?) {
+    private func replaceRecipe(of url: URL, with new: EditRecipe, undo: UndoManager?, action: String) {
         guard files.contains(url) else { return }        // another roll was opened since
         let old = recipes[url] ?? EditRecipe()
         guard old != new else { return }
         undo?.registerUndo(withTarget: self) { [weak undo] model in
             MainActor.assumeIsolated {
                 model.selection = url                    // show what changes
-                model.replaceRecipe(of: url, with: old, undo: undo)
+                model.replaceRecipe(of: url, with: old, undo: undo, action: action)
             }
         }
-        undo?.setActionName("Reset Frame")
+        undo?.setActionName(action)
         if url == selection {
             tool = .none
-            showNegative = false
-            selectedLayerID = nil
+            // Keep the selected layer unless it is gone.
+            if !new.layers.contains(where: { $0.id == selectedLayerID }) { selectedLayerID = nil }
         }
         recipes[url] = new
         if url == selection { refreshInversion() }       // others re-measure when opened

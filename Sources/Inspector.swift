@@ -110,6 +110,13 @@ struct ExposureSection: View {
         @Bindable var model = model
 
         Section {
+            if model.recipe.isPositive {
+                Button { model.smartAuto() } label: {
+                    Label(model.isSmartAutoRunning ? "Looking at the Photo…" : "Smart Auto", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
+                }
+                .disabled(!model.canSmartAuto)
+                .help("A starting point for this photo (⌘U): sets Exposure, Highlights, Shadows and the black level. ⌘Z takes it back.")
+            }
             ValueSlider(title: "Exposure", value: $model.recipe.tone.exposureEV,
                         range: -3...3, format: "%+.2f EV")
             ValueSlider(title: "Contrast", value: $model.recipe.tone.contrast,

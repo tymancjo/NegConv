@@ -227,6 +227,7 @@ enum HelpContent {
             "**Colour space** — new frames are inverted in **Rec. 2020**, which keeps strong reds calm. Frames edited in earlier versions stay on **sRGB (old)** and keep their look; switch them if you like. Exports don't change: JPEG is sRGB, TIFF is Adobe RGB."
         ]),
         HelpStep(title: "Exposure & white balance", body: [
+            "**Smart Auto** (**⌘U**, digital photos only) is a starting point: it looks at the picture and sets Exposure, Highlights, Shadows and the master black level, with Highlights and Shadows only as far as needed. White balance, colour, curves and layers stay as they are, dusk stays fairly dark, and **⌘Z** takes it back.",
             "**⇧W** and click something neutral, then set Exposure. **Contrast** makes the middle tones harder or softer around mid-grey, before the paper or base curve, so bright areas still roll off. **Highlights / Shadows** darken or brighten only the bright / dark areas (up to ±1.5 EV). They work locally, on an edge-aware brightness map, so a sky gets darker while its clouds keep their detail, without halos around buildings. On digital photos, raised **Shadows** go much further: the deeper a shadow, the more it opens (up to about 5 EV), and noise and stray light are removed only where it is lifted. **Shadow lift ▸ Classic** is the old, gentler version, kept for photos edited before 1.6."
         ]),
         HelpStep(title: "Layers (local adjustments)", body: [
