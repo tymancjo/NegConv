@@ -706,6 +706,12 @@ extension EditRecipe {
         return r
     }
 
+    /// Has the user changed anything? A negative also counts once it has its own film base.
+    var countsAsEdited: Bool {
+        if !isPositive, inversion.baseRect != nil || inversion.base != nil { return true }
+        return !isUntouched
+    }
+
     /// No adjustment made. Ignores the inversion (its points are measured automatically) and the
     /// rendering version.
     var isUntouched: Bool {

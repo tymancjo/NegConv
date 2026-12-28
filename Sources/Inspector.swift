@@ -4,99 +4,140 @@ import simd
 struct InspectorView: View {
     @Environment(AppModel.self) private var model
 
+    @AppStorage(TopHistogram.storageKey) private var showHistogram = false
+
     var body: some View {
-        @Bindable var model = model
-
-        VStack(spacing: 0) {
-            HistogramView(histogram: model.histogram)
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-                .padding(.bottom, 2)
-
-            Form {
-                SourceModeSection()
-                RawDecodeSection()
-
-                Section("Geometry") {
-                    HStack {
-                        Button { model.rotateCounterClockwise() } label: { Image(systemName: "rotate.left") }
-                            .help("Rotate left (⌘[)")
-                        Button { model.rotateClockwise() } label: { Image(systemName: "rotate.right") }
-                            .help("Rotate right (⌘])")
-                        Toggle("Flip", isOn: Binding(get: { model.recipe.geometry.flipHorizontal },
-                                                     set: { _ in model.toggleFlip() }))
-                            .toggleStyle(.button)
-                        Spacer()
-                        Toggle("Crop", isOn: Binding(get: { model.tool == .crop },
-                                                     set: { model.tool = $0 ? .crop : .none }))
-                            .toggleStyle(.button)
-                    }
-                    HStack {
-                        Text("Straighten")
-                        Spacer()
-                        Toggle(isOn: Binding(get: { model.tool == .straighten },
-                                             set: { model.tool = $0 ? .straighten : .none })) {
-                            Label("Draw Line", systemImage: "level")
+        // GeometryReader: its size doesn't depend on its content, so a changed number in a slider
+        // row doesn't make the window measure the whole inspector again.
+        GeometryReader { _ in
+            VStack(spacing: 0) {
+                if showHistogram { TopHistogram() }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        SourceModeSection()
+                        RawDecodeSection()
+                        GeometrySection()
+                        if !model.open.isPositive {
+                            InversionSection().inspectorTint(InspectorTint.inversion)
+                            RollSection().inspectorTint(InspectorTint.inversion)
                         }
-                        .toggleStyle(.button)
-                        .help("Draw along a horizon or vertical edge (L)")
-                        Button("0°") { model.setStraighten(0) }
-                            .help("Reset straighten")
-                    }
-                    ValueSlider(title: "Angle",
-                                value: Binding(get: { model.recipe.geometry.straighten },
-                                               set: { model.setStraighten($0) }),
-                                range: -10...10, format: "%+.2f°")
-                    LabeledContent("Rotation", value: "\(model.recipe.geometry.quarterTurns * 90)°")
-                    if let size = model.outputPixelSize {
-                        LabeledContent("Output", value: "\(Int(size.width)) × \(Int(size.height)) px")
-                    }
-                    HStack {
-                        Button("Reset Crop") { model.resetCrop() }
-                        Button("Reset Geometry") { model.resetGeometry() }
-                    }
-                }
-
-                if !model.recipe.isPositive {
-                    InversionSection().inspectorTint(InspectorTint.inversion)
-                    RollSection().inspectorTint(InspectorTint.inversion)
-                }
-                ReferenceSection()
-                ExposureSection().inspectorTint(InspectorTint.exposure)
-                LayersSection().inspectorTint(InspectorTint.layers)
-                PaperSection().inspectorTint(InspectorTint.tone)
-                LevelsSection().inspectorTint(InspectorTint.tone)
-                CurvesSection().inspectorTint(InspectorTint.tone)
-                ColorMixSection().inspectorTint(InspectorTint.color)
-                PresenceSection().inspectorTint(InspectorTint.color)
-                if model.recipe.isPositive {
-                    NoiseReductionSection().inspectorTint(InspectorTint.detail)
-                }
-                SharpenSection().inspectorTint(InspectorTint.detail)
-                if model.recipe.isPositive {
-                    GrainSection().inspectorTint(InspectorTint.detail)
-                }
-                SpotSection().inspectorTint(InspectorTint.detail)
-                ShootingDataSection()
-
-                Section("Scan Info") {
-                    if let p = model.preview {
-                        LabeledContent(model.recipe.isPositive ? "Camera" : "Scan camera", value: p.camera)
-                        if model.recipe.isPositive {
-                            LabeledContent("As-shot WB", value: String(format: "%.0f K · %+.0f",
-                                                                       p.asShotTemperature, p.asShotTint))
+                        ReferenceSection()
+                        ExposureSection().inspectorTint(InspectorTint.exposure)
+                        LayersSection().inspectorTint(InspectorTint.layers)
+                        PaperSection().inspectorTint(InspectorTint.tone)
+                        LevelsSection().inspectorTint(InspectorTint.tone)
+                        CurvesSection().inspectorTint(InspectorTint.tone)
+                        ColorMixSection().inspectorTint(InspectorTint.color)
+                        PresenceSection().inspectorTint(InspectorTint.color)
+                        if model.open.isPositive {
+                            NoiseReductionSection().inspectorTint(InspectorTint.detail)
                         }
-                        LabeledContent(Panorama.isPanorama(p.url) ? "Panorama" : "Sensor",
-                                       value: "\(Int(p.nativeSize.width)) × \(Int(p.nativeSize.height))")
-                        LabeledContent("Preview",
-                                       value: "\(Int(p.image.extent.width)) × \(Int(p.image.extent.height)) (×\(String(format: "%.2f", Double(p.scale))))")
-                        LabeledContent("Decode time", value: String(format: "%.0f ms", p.seconds * 1000))
-                    } else {
-                        Text("No image").foregroundStyle(.secondary)
+                        SharpenSection().inspectorTint(InspectorTint.detail)
+                        if model.open.isPositive {
+                            GrainSection().inspectorTint(InspectorTint.detail)
+                        }
+                        SpotSection().inspectorTint(InspectorTint.detail)
+                        ShootingDataSection()
+                        ScanInfoSection()
                     }
-                }
+                    .padding(14)
+                    .labeledContentStyle(InspectorRowStyle())
+                    }
             }
-            .formStyle(.grouped)
+        }
+    }
+}
+
+/// Histogram above the inspector (View ▸ Histogram Above Inspector). Off by default: the Curves graph
+/// shows one too.
+struct TopHistogram: View {
+    static let storageKey = "NegConv.topHistogram"
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HistogramView(histogram: model.histogram)
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 2)
+    }
+}
+
+struct TopHistogramToggle: View {
+    @AppStorage(TopHistogram.storageKey) private var enabled = false
+    var body: some View {
+        Toggle("Histogram Above Inspector", isOn: $enabled)
+    }
+}
+
+// MARK: - Geometry
+
+struct GeometrySection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        InspectorGroup("Geometry") {
+            HStack {
+                Button { model.rotateCounterClockwise() } label: { Image(systemName: "rotate.left") }
+                    .help("Rotate left (⌘[)")
+                Button { model.rotateClockwise() } label: { Image(systemName: "rotate.right") }
+                    .help("Rotate right (⌘])")
+                Toggle("Flip", isOn: Binding(get: { model.open.geometry.flipHorizontal },
+                                             set: { _ in model.toggleFlip() }))
+                    .toggleStyle(.button)
+                Spacer()
+                Toggle("Crop", isOn: Binding(get: { model.tool == .crop },
+                                             set: { model.tool = $0 ? .crop : .none }))
+                    .toggleStyle(.button)
+            }
+            HStack {
+                Text("Straighten")
+                Spacer()
+                Toggle(isOn: Binding(get: { model.tool == .straighten },
+                                     set: { model.tool = $0 ? .straighten : .none })) {
+                    Label("Draw Line", systemImage: "level")
+                }
+                .toggleStyle(.button)
+                .help("Draw along a horizon or vertical edge (L)")
+                Button("0°") { model.setStraighten(0) }
+                    .help("Reset straighten")
+            }
+            ValueSlider(title: "Angle",
+                        value: Binding(get: { model.open.geometry.straighten },
+                                       set: { model.setStraighten($0) }),
+                        range: -10...10, format: "%+.2f°")
+            LabeledContent("Rotation", value: "\(model.open.geometry.quarterTurns * 90)°")
+            if let size = model.outputPixelSize {
+                LabeledContent("Output", value: "\(Int(size.width)) × \(Int(size.height)) px")
+            }
+            HStack {
+                Button("Reset Crop") { model.resetCrop() }
+                Button("Reset Geometry") { model.resetGeometry() }
+            }
+        }
+    }
+}
+
+// MARK: - Scan info
+
+struct ScanInfoSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        InspectorGroup("Scan Info") {
+            if let p = model.preview {
+                LabeledContent(model.open.isPositive ? "Camera" : "Scan camera", value: p.camera)
+                if model.open.isPositive {
+                    LabeledContent("As-shot WB", value: String(format: "%.0f K · %+.0f",
+                                                               p.asShotTemperature, p.asShotTint))
+                }
+                LabeledContent(Panorama.isPanorama(p.url) ? "Panorama" : "Sensor",
+                               value: "\(Int(p.nativeSize.width)) × \(Int(p.nativeSize.height))")
+                LabeledContent("Preview",
+                               value: "\(Int(p.image.extent.width)) × \(Int(p.image.extent.height)) (×\(String(format: "%.2f", Double(p.scale))))")
+                LabeledContent("Decode time", value: String(format: "%.0f ms", p.seconds * 1000))
+            } else {
+                Text("No image").foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -107,26 +148,26 @@ struct ExposureSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
+        @Bindable var open = model.open
 
-        Section {
-            if model.recipe.isPositive {
+        InspectorGroup {
+            if model.open.isPositive {
                 Button { model.smartAuto() } label: {
                     Label(model.isSmartAutoRunning ? "Looking at the Photo…" : "Smart Auto", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
                 }
                 .disabled(!model.canSmartAuto)
                 .help("A starting point for this photo (⌘U): sets Exposure, Highlights, Shadows and the black level. ⌘Z takes it back.")
             }
-            ValueSlider(title: "Exposure", value: $model.recipe.tone.exposureEV,
+            ValueSlider(title: "Exposure", value: $open.tone.exposureEV,
                         range: -3...3, format: "%+.2f EV")
-            ValueSlider(title: "Contrast", value: $model.recipe.tone.contrast,
+            ValueSlider(title: "Contrast", value: $open.tone.contrast,
                         range: -1...1, format: "%+.0f", scale: 100)
-            ValueSlider(title: "Highlights", value: $model.recipe.tone.highlights,
+            ValueSlider(title: "Highlights", value: $open.tone.highlights,
                         range: -1...1, format: "%+.0f", scale: 100)
-            ValueSlider(title: "Shadows", value: $model.recipe.tone.shadows,
+            ValueSlider(title: "Shadows", value: $open.tone.shadows,
                         range: -1...1, format: "%+.0f", scale: 100)
-            if model.recipe.isPositive, model.recipe.raisesShadows {
-                Picker("Shadow lift", selection: $model.recipe.shadowStyle) {
+            if model.open.isPositive, model.open.raisesShadows {
+                Picker("Shadow lift", selection: $open.shadowStyle) {
                     ForEach(ShadowStyle.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -143,9 +184,9 @@ struct ExposureSection: View {
                 .toggleStyle(.button)
                 .help("Click something that should be neutral grey")
             }
-            ValueSlider(title: "Temperature", value: $model.recipe.tone.temperature,
+            ValueSlider(title: "Temperature", value: $open.tone.temperature,
                         range: -1...1, format: "%+.2f", scale: 100)
-            ValueSlider(title: "Tint", value: $model.recipe.tone.tint,
+            ValueSlider(title: "Tint", value: $open.tone.tint,
                         range: -1...1, format: "%+.2f", scale: 100)
 
             HStack {
@@ -155,15 +196,15 @@ struct ExposureSection: View {
         } header: {
             InspectorHeader("Exposure & White Balance")
         } footer: {
-            Text(model.recipe.isWide
+            Text(model.open.isWide
                  ? "Linear-light gain, applied before the base curve. Highlights at −100 brings everything the sensor recorded back below white, at any exposure; raised Shadows open even deep blacks and clean their noise. Both judge local brightness, so texture inside a sky or shadow keeps its contrast. Temperature and Tint here are fine trims on top of the RAW white balance above."
-                 : model.recipe.isPositive
+                 : model.open.isPositive
                  ? "Linear-light gain, applied before the base curve. Highlights / Shadows shift bright / dark areas by up to ±1.5 EV, judged on local brightness, so texture inside a sky or shadow keeps its contrast. Temperature and Tint here are fine trims on top of the RAW white balance above."
                  : "Linear-light gain, applied before the paper curve. Highlights / Shadows shift bright / dark areas by up to ±1.5 EV, judged on local brightness, so texture inside a sky or shadow keeps its contrast.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.isRenderable)
+        .disabled(!model.open.isRenderable)
     }
 }
 
@@ -174,9 +215,8 @@ struct LevelsSection: View {
     @State private var levelsChannel = 0     // 0 = RGB master, 1…3 = R, G, B
 
     var body: some View {
-        @Bindable var model = model
 
-        Section {
+        InspectorGroup {
             Picker("Channel", selection: $levelsChannel) {
                 Text("RGB").tag(0)
                 Text("R").tag(1)
@@ -191,7 +231,7 @@ struct LevelsSection: View {
             ValueSlider(title: "White", value: binding.white, range: 0.4...1.5, format: "%.3f", defaultValue: 1)
 
             HStack {
-                Text("Auto RGB").foregroundStyle(.secondary)
+                Text("Auto RGB").foregroundStyle(.secondary).fixedSize()
                 Button("Black") { model.autoMasterLevels(white: false) }
                     .help("RGB black so the darkest colour channel just reaches black (0.05 % of pixels).")
                 Button("White") { model.autoMasterLevels(black: false) }
@@ -199,7 +239,8 @@ struct LevelsSection: View {
                 Button("Both") { model.autoMasterLevels() }
                     .help("Auto black and white together. Midtone unchanged.")
                 Spacer()
-                Button("Reset Levels") { model.recipe.tone.levels = Levels() }
+                Button("Reset") { model.open.levels = Levels() }
+                    .help("Reset all levels")
             }
         } header: {
             InspectorHeader("Levels")
@@ -208,21 +249,21 @@ struct LevelsSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.isRenderable)
+        .disabled(!model.open.isRenderable)
     }
 
     private func levelsBinding(_ ch: Int) -> Binding<ChannelLevels> {
         Binding(
             get: {
-                let l = model.recipe.tone.levels
+                let l = model.open.levels
                 return [l.master, l.red, l.green, l.blue][ch]
             },
             set: { v in
                 switch ch {
-                case 1: model.recipe.tone.levels.red = v
-                case 2: model.recipe.tone.levels.green = v
-                case 3: model.recipe.tone.levels.blue = v
-                default: model.recipe.tone.levels.master = v
+                case 1: model.open.levels.red = v
+                case 2: model.open.levels.green = v
+                case 3: model.open.levels.blue = v
+                default: model.open.levels.master = v
                 }
             })
     }
@@ -235,14 +276,14 @@ struct RawDecodeSection: View {
     @AppStorage("rawDecodeExpanded") private var expanded = false
 
     var body: some View {
-        if model.recipe.isPositive { positiveBody } else { negativeBody }
+        if model.open.isPositive { positiveBody } else { negativeBody }
     }
 
     /// Digital frame: the camera's as-shot white balance, adjustable per frame in Kelvin.
     @ViewBuilder private var positiveBody: some View {
         @Bindable var model = model
         let wb = model.effectiveRawWhiteBalance
-        Section {
+        InspectorGroup {
             DisclosureGroup(isExpanded: $expanded) {
                 ValueSlider(title: "Temperature",
                             value: Binding(get: { wb?.temperature ?? 5500 },
@@ -263,17 +304,18 @@ struct RawDecodeSection: View {
                     .fixedSize()
                     Spacer()
                     Button("As Shot") { model.resetRawWhiteBalanceToAsShot() }
-                        .disabled(model.recipe.rawWhiteBalance == nil)
+                        .disabled(model.open.rawWhiteBalance == nil)
                 }
                 .disabled(wb == nil)
                 Toggle("Compare: Apple default decode", isOn: $model.compareAppleDefault)
+                    .toggleStyle(InspectorSwitchStyle())
                     .disabled(model.selection.map(Panorama.isPanorama) == true)
             } label: {
                 HStack {
                     Text("RAW White Balance")
                     Spacer()
                     Text(wb.map { String(format: "%.0f K · %+.0f%@", $0.temperature, $0.tint,
-                                         model.recipe.rawWhiteBalance == nil ? " · as shot" : "") } ?? "—")
+                                         model.open.rawWhiteBalance == nil ? " · as shot" : "") } ?? "—")
                         .font(.caption).monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
@@ -295,7 +337,7 @@ struct RawDecodeSection: View {
     @ViewBuilder private var negativeBody: some View {
         @Bindable var model = model
 
-        Section {
+        InspectorGroup {
             DisclosureGroup(isExpanded: $expanded) {
                 ValueSlider(title: "Temperature", value: $model.rollDecode.temperature,
                             range: 2000...10000, format: "%.0f K", defaultValue: 5500)
@@ -316,6 +358,7 @@ struct RawDecodeSection: View {
                     Button("Reset Decode Settings") { model.rollDecode = DecodeSettings() }
                 }
                 Toggle("Compare: Apple default decode", isOn: $model.compareAppleDefault)
+                    .toggleStyle(InspectorSwitchStyle())
                     .disabled(model.selection.map(Panorama.isPanorama) == true)
             } label: {
                 HStack {
@@ -330,7 +373,7 @@ struct RawDecodeSection: View {
             }
         } footer: {
             if expanded {
-                Text(model.recipe.inversion.standalone
+                Text(model.open.inversion.standalone
                      ? "This is a Single frame: it uses a fixed decode (5500 K) and ignores these roll settings."
                      : "Linear decode, no tone curve, sharpening or noise reduction. Keep it fixed for the roll. Neutralise Base first: a grey base at decode keeps the blue channel clean.")
                     .font(.caption)
@@ -346,20 +389,21 @@ struct PaperSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
-        let paper = model.recipe.paper
+        @Bindable var open = model.open
+        let paper = model.open.paper
 
-        Section {
-            Toggle(model.recipe.isPositive ? "Base curve" : "Print on paper", isOn: $model.recipe.paper.enabled)
+        InspectorGroup {
+            Toggle(model.open.isPositive ? "Base curve" : "Print on paper", isOn: $open.paper.enabled)
+                .toggleStyle(InspectorSwitchStyle())
 
             Group {
-                if model.recipe.isPositive {
+                if model.open.isPositive {
                     Picker("Base", selection: curveBinding) {
                         ForEach(BaseCurve.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
 
-                    Picker("Colour space", selection: $model.recipe.toneSpace) {
+                    Picker("Colour space", selection: $open.toneSpace) {
                         ForEach(InversionSpace.allCases.reversed()) { Text($0.label).tag($0) }
                     }
                     .help("Rec. 2020: wide gamut, stronger highlight recovery, and colours fitted softly into the export's colour space. sRGB is how NegConv worked before 1.5; photos edited then stay on it.")
@@ -373,7 +417,7 @@ struct PaperSection: View {
                     .frame(height: 96)
 
                 if paper.curve == .agx {
-                    Picker("Look", selection: $model.recipe.paper.look) {
+                    Picker("Look", selection: $open.paper.look) {
                         ForEach(AgXLook.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
@@ -391,20 +435,20 @@ struct PaperSection: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Reset") {
-                        model.recipe.paper = resetPaper
+                        model.open.paper = resetPaper
                     }
                     .disabled(paper == resetPaper)
                 }
             }
             .disabled(!paper.enabled)
         } header: {
-            InspectorHeader(model.recipe.isPositive ? "Base Curve" : "Paper")
+            InspectorHeader(model.open.isPositive ? "Base Curve" : "Paper")
         } footer: {
-            if model.recipe.isPositive && paper.curve == .agx {
+            if model.open.isPositive && paper.curve == .agx {
                 Text("AgX (as in Blender): colours are pulled slightly toward each other before a log curve, so very bright, saturated areas fade smoothly to white instead of shifting hue or clipping per channel. Softer, film-like highlights; Punchy adds contrast and saturation, Golden a warm print look. Set brightness with Exposure.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else if model.recipe.isPositive {
+            } else if model.open.isPositive {
                 Text("The default look of a digital frame: a filmic curve on the linear RAW decode (contrast pivots on mid-grey, soft highlight roll-off and toe). Same controls as Paper.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -414,12 +458,12 @@ struct PaperSection: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .disabled(!model.recipe.isRenderable)
+        .disabled(!model.open.isRenderable)
     }
 
     /// Grade presets, surface menu and sliders of the filmic / paper curve.
     @ViewBuilder private var filmicControls: some View {
-        @Bindable var model = model
+        @Bindable var open = model.open
                 HStack(spacing: 6) {
                     Text("Grade").foregroundStyle(.secondary)
                     presetButton("Soft", Paper.soft.grade)
@@ -427,47 +471,47 @@ struct PaperSection: View {
                     presetButton("Hard", Paper.hard.grade)
                     Spacer()
                     Menu("Surface") {
-                        Button("Glossy (D 2.05)") { model.recipe.paper.blackDensity = 2.05 }
-                        Button("Satin (D 1.85)") { model.recipe.paper.blackDensity = 1.85 }
-                        Button("Matte (D 1.60)") { model.recipe.paper.blackDensity = 1.60 }
+                        Button("Glossy (D 2.05)") { model.open.paper.blackDensity = 2.05 }
+                        Button("Satin (D 1.85)") { model.open.paper.blackDensity = 1.85 }
+                        Button("Matte (D 1.60)") { model.open.paper.blackDensity = 1.60 }
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                 }
                 .controlSize(.small)
 
-                ValueSlider(title: "Contrast (grade)", value: $model.recipe.paper.grade,
+                ValueSlider(title: "Contrast (grade)", value: $open.paper.grade,
                             range: 0.6...2.4, format: "%.2f", defaultValue: Paper().grade)
-                ValueSlider(title: "Paper black", value: $model.recipe.paper.blackDensity,
+                ValueSlider(title: "Paper black", value: $open.paper.blackDensity,
                             range: 1.2...2.4, format: "D %.2f", defaultValue: Paper().blackDensity)
-                ValueSlider(title: "Highlight roll-off", value: $model.recipe.paper.shoulder,
+                ValueSlider(title: "Highlight roll-off", value: $open.paper.shoulder,
                             range: 0.05...0.8, format: "%.2f", defaultValue: Paper().shoulder)
-                ValueSlider(title: "Shadow roll-off", value: $model.recipe.paper.toe,
+                ValueSlider(title: "Shadow roll-off", value: $open.paper.toe,
                             range: 0.1...1.5, format: "%.2f", defaultValue: Paper().toe)
     }
 
     /// Switching the base curve starts from that curve's default look (input offset included).
     private var curveBinding: Binding<BaseCurve> {
-        Binding(get: { model.recipe.paper.curve },
+        Binding(get: { model.open.paper.curve },
                 set: { c in
-                    guard c != model.recipe.paper.curve else { return }
-                    model.recipe.paper = c == .agx ? .agx : .digital
+                    guard c != model.open.paper.curve else { return }
+                    model.open.paper = c == .agx ? .agx : .digital
                 })
     }
 
     /// Reset target: the digital base curve (or AgX, keeping its look) for positives, the
     /// default print otherwise.
     private var resetPaper: Paper {
-        let p = model.recipe.paper
-        guard model.recipe.isPositive else { return Paper(enabled: p.enabled) }
+        let p = model.open.paper
+        guard model.open.isPositive else { return Paper(enabled: p.enabled) }
         if p.curve == .agx { var a = Paper.agx; a.look = p.look; a.enabled = p.enabled; return a }
         return .digital
     }
 
     private func presetButton(_ title: String, _ grade: Float) -> some View {
-        Button(title) { model.recipe.paper.grade = grade }
+        Button(title) { model.open.paper.grade = grade }
             .buttonStyle(.bordered)
-            .tint(abs(model.recipe.paper.grade - grade) < 0.005 ? .accentColor : nil)
+            .tint(abs(model.open.paper.grade - grade) < 0.005 ? .accentColor : nil)
     }
 }
 
@@ -515,17 +559,17 @@ struct PresenceSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
+        @Bindable var open = model.open
 
-        Section {
-            ValueSlider(title: "Vibrance", value: $model.recipe.presence.vibrance,
+        InspectorGroup {
+            ValueSlider(title: "Vibrance", value: $open.presence.vibrance,
                         range: -1...1, format: "", scale: 100)
-            ValueSlider(title: "Saturation", value: $model.recipe.presence.saturation,
+            ValueSlider(title: "Saturation", value: $open.presence.saturation,
                         range: -1...1, format: "", scale: 100)
             HStack {
                 Spacer()
-                Button("Reset") { model.recipe.presence = Presence() }
-                    .disabled(model.recipe.presence.isIdentity)
+                Button("Reset") { model.open.presence = Presence() }
+                    .disabled(model.open.presence.isIdentity)
             }
         } header: {
             InspectorHeader("Presence")
@@ -534,7 +578,7 @@ struct PresenceSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.isRenderable)
+        .disabled(!model.open.isRenderable)
     }
 }
 
@@ -544,22 +588,22 @@ struct NoiseReductionSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
+        @Bindable var open = model.open
 
-        Section {
-            ValueSlider(title: "Luminance", value: $model.recipe.denoise.luminance,
+        InspectorGroup {
+            ValueSlider(title: "Luminance", value: $open.denoise.luminance,
                         range: 0...1, format: "%.0f", scale: 100, defaultValue: 0)
-            ValueSlider(title: "Colour", value: $model.recipe.denoise.color,
+            ValueSlider(title: "Colour", value: $open.denoise.color,
                         range: 0...1, format: "%.0f", scale: 100, defaultValue: 0)
             HStack {
-                if !model.recipe.denoise.isIdentity && !model.actualSize {
+                if !model.open.denoise.isIdentity && !model.actualSize {
                     Label("Judge at 1:1 (Z or loupe)", systemImage: "magnifyingglass")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Reset") { model.recipe.denoise = Denoise() }
-                    .disabled(model.recipe.denoise.isIdentity)
+                Button("Reset") { model.open.denoise = Denoise() }
+                    .disabled(model.open.denoise.isIdentity)
             }
         } header: {
             InspectorHeader("Noise Reduction")
@@ -577,29 +621,30 @@ struct GrainSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
+        @Bindable var open = model.open
 
-        Section {
-            Toggle("Film grain", isOn: $model.recipe.grain.enabled)
+        InspectorGroup {
+            Toggle("Film grain", isOn: $open.grain.enabled)
+                .toggleStyle(InspectorSwitchStyle())
             Group {
-                Picker("Film size", selection: $model.recipe.grain.size) {
+                Picker("Film size", selection: $open.grain.size) {
                     ForEach(Grain.Size.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                ValueSlider(title: "Strength", value: $model.recipe.grain.amount,
+                ValueSlider(title: "Strength", value: $open.grain.amount,
                             range: Grain.amountRange, format: "", scale: 100, defaultValue: 1,
                             scaledFormat: "%.0f %%")
             }
-            .disabled(!model.recipe.grain.enabled)
+            .disabled(!model.open.grain.enabled)
             HStack {
-                if !model.recipe.grain.isIdentity && !model.actualSize {
+                if !model.open.grain.isIdentity && !model.actualSize {
                     Label("Judge at 1:1 (Z or loupe)", systemImage: "magnifyingglass")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Reset") { model.recipe.grain = Grain() }
-                    .disabled(model.recipe.grain == Grain())
+                Button("Reset") { model.open.grain = Grain() }
+                    .disabled(model.open.grain == Grain())
             }
         } header: {
             InspectorHeader("Film Grain")
@@ -617,25 +662,25 @@ struct SharpenSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
+        @Bindable var open = model.open
 
-        Section {
-            ValueSlider(title: "Amount", value: $model.recipe.sharpen.amount,
+        InspectorGroup {
+            ValueSlider(title: "Amount", value: $open.sharpen.amount,
                         range: 0...3, format: "", scale: 100, defaultValue: 0,
                         scaledFormat: "%.0f %%")
-            ValueSlider(title: "Radius", value: $model.recipe.sharpen.radius,
+            ValueSlider(title: "Radius", value: $open.sharpen.radius,
                         range: Sharpen.radiusRange, format: "%.1f px", defaultValue: Sharpen().radius)
-            ValueSlider(title: "Threshold", value: $model.recipe.sharpen.threshold,
+            ValueSlider(title: "Threshold", value: $open.sharpen.threshold,
                         range: 0...20, format: "%.0f", defaultValue: Sharpen().threshold)
             HStack {
-                if model.recipe.sharpen.amount > 0 && !model.actualSize {
+                if model.open.sharpen.amount > 0 && !model.actualSize {
                     Label("Judge at 1:1 (Z or loupe)", systemImage: "magnifyingglass")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Reset") { model.recipe.sharpen = Sharpen() }
-                    .disabled(model.recipe.sharpen == Sharpen())
+                Button("Reset") { model.open.sharpen = Sharpen() }
+                    .disabled(model.open.sharpen == Sharpen())
             }
         } header: {
             InspectorHeader("Sharpen")
@@ -644,7 +689,7 @@ struct SharpenSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.isRenderable)
+        .disabled(!model.open.isRenderable)
     }
 }
 
@@ -654,11 +699,11 @@ struct ColorMixSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
+        @Bindable var open = model.open
         let band = model.selectedColorBand
         let i = band.rawValue
 
-        Section {
+        InspectorGroup {
             HStack(spacing: 6) {
                 ForEach(ColorMix.Band.allCases) { b in
                     Button {
@@ -669,7 +714,7 @@ struct ColorMixSection: View {
                             .frame(width: 18, height: 18)
                             .overlay(Circle().stroke(b == band ? Color.primary : .clear, lineWidth: 2).padding(-3))
                             .overlay(alignment: .bottomTrailing) {
-                                if model.recipe.color.isModified(b) {
+                                if model.open.color.isModified(b) {
                                     Circle().fill(Color.primary).frame(width: 5, height: 5).offset(x: 3, y: 3)
                                 }
                             }
@@ -693,12 +738,12 @@ struct ColorMixSection: View {
                     Text(String(format: "picked %.0f°", h)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Reset \(band.name)") { model.recipe.color.reset(band) }
-                    .disabled(!model.recipe.color.isModified(band))
+                Button("Reset \(band.name)") { model.open.color.reset(band) }
+                    .disabled(!model.open.color.isModified(band))
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                ValueSlider(title: "Hue", value: $model.recipe.color.hue[i], range: -30...30, format: "%+.1f°")
+                ValueSlider(title: "Hue", value: $open.color.hue[i], range: -30...30, format: "%+.1f°")
                 // Where the hue goes: left end = slider at −30°, right end = +30°.
                 LinearGradient(colors: stride(from: -30.0, through: 30.0, by: 10).map {
                     Color(hue: ((band.centre + $0 + 360).truncatingRemainder(dividingBy: 360)) / 360,
@@ -707,15 +752,15 @@ struct ColorMixSection: View {
                 .frame(height: 4)
                 .clipShape(Capsule())
             }
-            ValueSlider(title: "Saturation", value: $model.recipe.color.saturation[i],
+            ValueSlider(title: "Saturation", value: $open.color.saturation[i],
                         range: -1...1, format: "", scale: 100)
-            ValueSlider(title: "Luminance", value: $model.recipe.color.luminance[i],
+            ValueSlider(title: "Luminance", value: $open.color.luminance[i],
                         range: -1...1, format: "", scale: 100)
 
             HStack {
                 Spacer()
-                Button("Reset All Colours") { model.recipe.color = ColorMix() }
-                    .disabled(model.recipe.color.isIdentity)
+                Button("Reset All Colours") { model.open.color = ColorMix() }
+                    .disabled(model.open.color.isIdentity)
             }
         } header: {
             InspectorHeader("Colour Mixer")
@@ -724,7 +769,7 @@ struct ColorMixSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.isRenderable)
+        .disabled(!model.open.isRenderable)
     }
 }
 
@@ -734,8 +779,7 @@ struct SpotSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
-        Section {
+        InspectorGroup {
             HStack {
                 Toggle(isOn: Binding(get: { model.tool == .spot },
                                      set: { model.tool = $0 ? .spot : .none })) {
@@ -744,7 +788,7 @@ struct SpotSection: View {
                 .toggleStyle(.button)
                 .help("Q — click specks on the image")
                 Spacer()
-                Text("\(model.recipe.spots.count) spot\(model.recipe.spots.count == 1 ? "" : "s")")
+                Text("\(model.open.spots.count) spot\(model.open.spots.count == 1 ? "" : "s")")
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -766,7 +810,7 @@ struct SpotSection: View {
                     .disabled(model.selectedSpotID == nil)
                 Spacer()
                 Button("Clear All", role: .destructive) { model.clearSpots() }
-                    .disabled(model.recipe.spots.isEmpty)
+                    .disabled(model.open.spots.isEmpty)
             }
         } header: {
             InspectorHeader("Spot Removal")
@@ -775,7 +819,7 @@ struct SpotSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.isRenderable)
+        .disabled(!model.open.isRenderable)
     }
 }
 
@@ -786,10 +830,12 @@ struct InversionSection: View {
 
     var body: some View {
         @Bindable var model = model
-        let inv = model.recipe.inversion
+        @Bindable var open = model.open
+        let inv = model.open.inversion
 
-        Section {
+        InspectorGroup {
             Toggle("Single frame", isOn: Binding(get: { inv.standalone }, set: { model.setStandalone($0) }))
+                .toggleStyle(InspectorSwitchStyle())
                 .disabled(model.selection == nil)
                 .help("Convert this frame on its own: no roll base, roll analysis or roll decode settings. No base sample needed; crop out the rebate first.")
             HStack {
@@ -828,7 +874,7 @@ struct InversionSection: View {
                         }
                     }
                 }
-                ValueSlider(title: "Range", value: $model.recipe.inversion.range,
+                ValueSlider(title: "Range", value: $open.inversion.range,
                             range: 1.0...3.0, format: "%.2f D", defaultValue: 2)
 
                 Picker("Colour space", selection: Binding(get: { inv.space },
@@ -872,7 +918,7 @@ struct InversionSection: View {
     }
 
     private var baseSource: String {
-        let inv = model.recipe.inversion
+        let inv = model.open.inversion
         if inv.standalone { return inv.baseRect == nil ? "Clearest film in the crop" : "This frame" }
         if inv.baseRect == nil, let rb = model.rollBase {
             return "Roll base · from \((rb.frame as NSString).deletingPathExtension)"
@@ -884,10 +930,10 @@ struct InversionSection: View {
         guard inv.autoPoints else { return "Manual" }
         if inv.effectiveSource == .neutral {
             guard let t = model.selection.flatMap({ model.neutralTrust[$0] }), t < 0.5 else { return "Auto · neutral" }
-            return !inv.standalone && model.rollAnalysis(for: model.recipe)?.neutral != nil
+            return !inv.standalone && model.openRollAnalysis?.neutral != nil
                 ? "Auto · little grey, using roll" : "Auto · little grey, using frame"
         }
-        let roll = model.rollAnalysis(for: model.recipe)
+        let roll = model.openRollAnalysis
         if inv.pointSource != .frame {
             if roll == nil, model.rollAnalysis != nil { return "Auto · re-analyse the roll, using frame" }
             switch model.rollAnalysisState {
@@ -905,7 +951,7 @@ struct InversionSection: View {
     private func channelPoints(_ c: Int) -> some View {
         let name = ["Red", "Green", "Blue"][c]
         let tint: Color = [.red, .green, .blue][c]
-        let inv = model.recipe.inversion
+        let inv = model.open.inversion
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Circle().fill(tint).frame(width: 8, height: 8)
@@ -956,7 +1002,7 @@ struct RollSection: View {
 
     var body: some View {
         let cands = model.analysisCandidates()
-        Section {
+        InspectorGroup {
             HStack {
                 Image(systemName: icon).foregroundStyle(iconColor)
                 Text(status)
@@ -986,7 +1032,7 @@ struct RollSection: View {
             }
 
             if let a = model.rollAnalysis {
-                let shown = a.inSpace(model.recipe.inversion.space) ?? a
+                let shown = a.inSpace(model.open.inversion.space) ?? a
                 LabeledContent("Roll black D", value: rgb(shown.dBlack)).monospacedDigit()
                 LabeledContent("Roll white D", value: rgb(shown.dWhite)).monospacedDigit()
                 let flagged = a.flagged
@@ -1081,7 +1127,7 @@ struct ReferenceSection: View {
 
     var body: some View {
         @Bindable var model = model
-        Section {
+        InspectorGroup {
             HStack {
                 Image(systemName: model.referenceURL == nil ? "pin.slash" : "pin.fill")
                     .foregroundStyle(.secondary)
@@ -1126,9 +1172,9 @@ struct SourceModeSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Section {
+        InspectorGroup {
             HStack {
-                Picker("Mode", selection: Binding(get: { model.recipe.source },
+                Picker("Mode", selection: Binding(get: { model.open.source },
                                                   set: { model.setSource($0) })) {
                     ForEach(SourceKind.allCases) { Text($0.label).tag($0) }
                 }
@@ -1147,7 +1193,7 @@ struct SourceModeSection: View {
                 .disabled(model.selection == nil)
                 .help("Clear every adjustment of this frame and start from scratch (⇧⌘⌫, undo with ⌘Z)")
         } footer: {
-            Text(model.recipe.isPositive
+            Text(model.open.isPositive
                  ? "Digital photo: no film-base division and no inversion. White balance as shot, filmic base curve."
                  : "Camera scan of a colour negative: film-base division and density inversion.")
                 .font(.caption)

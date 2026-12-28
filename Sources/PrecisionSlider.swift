@@ -55,33 +55,28 @@ struct PrecisionTrack: View {
             let x = position(of: value, width: w)
             let ax = position(of: anchor, width: w)
 
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.secondary.opacity(0.25))
-                    .frame(height: trackHeight)
-                    .padding(.horizontal, thumb / 2)
-
-                // Fill from the default (or the minimum) to the value — bipolar for ±sliders.
-                Rectangle()
-                    .fill(.tint)
-                    .opacity(isEnabled ? 1 : 0.35)
-                    .frame(width: abs(x - ax), height: trackHeight)
-                    .offset(x: min(x, ax))
-
-                if let d = defaultValue, range.contains(d) {
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.8))
-                        .frame(width: 1, height: 10)
-                        .offset(x: position(of: d, width: w) - 0.5)
+            // Drawn in one Canvas: a step redraws it without laying anything out.
+            Canvas { ctx, size in
+                let y = size.height / 2
+                func bar(_ x0: CGFloat, _ x1: CGFloat, _ h: CGFloat) -> CGRect {
+                    CGRect(x: x0, y: y - h / 2, width: x1 - x0, height: h)
                 }
-
-                Circle()
-                    .fill(Color.white)
-                    .overlay(Circle().stroke(Color.black.opacity(0.25), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.3), radius: 1, y: 0.5)
-                    .frame(width: thumb, height: thumb)
-                    .offset(x: x - thumb / 2)
-                    .opacity(isEnabled ? 1 : 0.5)
+                ctx.fill(Path(roundedRect: bar(thumb / 2, size.width - thumb / 2, trackHeight), cornerRadius: trackHeight / 2),
+                         with: .color(.secondary.opacity(0.25)))
+                // Fill from the default (or the minimum) to the value — bipolar for ±sliders.
+                var fill = ctx
+                fill.opacity = isEnabled ? 1 : 0.35
+                fill.fill(Path(bar(min(x, ax), max(x, ax), trackHeight)), with: .style(.tint))
+                if let d = defaultValue, range.contains(d) {
+                    let tick = position(of: d, width: w)
+                    ctx.fill(Path(bar(tick - 0.5, tick + 0.5, 10)), with: .color(.secondary.opacity(0.8)))
+                }
+                let knob = Path(ellipseIn: CGRect(x: x - thumb / 2, y: y - thumb / 2, width: thumb, height: thumb).insetBy(dx: 0.5, dy: 0.5))
+                var top = ctx
+                top.opacity = isEnabled ? 1 : 0.5
+                top.fill(knob.offsetBy(dx: 0, dy: 0.7), with: .color(.black.opacity(0.25)))
+                top.fill(knob, with: .color(.white))
+                top.stroke(knob, with: .color(.black.opacity(0.25)), lineWidth: 0.5)
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())

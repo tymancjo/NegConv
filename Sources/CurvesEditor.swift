@@ -7,10 +7,10 @@ struct CurvesSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
+        @Bindable var open = model.open
 
-        Section {
-            CurveControls(curves: $model.recipe.curves, histogram: model.histogram)
+        InspectorGroup {
+            CurveControls(curves: $open.curves)
         } header: {
             InspectorHeader("Curves")
         } footer: {
@@ -18,14 +18,13 @@ struct CurvesSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.isRenderable)
+        .disabled(!model.open.isRenderable)
     }
 }
 
 /// Channel picker, graph and reset buttons for one set of curves (the frame's or a layer's).
 struct CurveControls: View {
     @Binding var curves: Curves
-    let histogram: Histogram?
     @State private var channel = 0          // 0 = RGB master, 1…3 = R, G, B
     @State private var selected: Int?
 
@@ -44,7 +43,6 @@ struct CurveControls: View {
         CurveEditor(points: $curves[channel],
                     channel: channel,
                     others: curves,
-                    histogram: histogram,
                     selected: $selected)
             .aspectRatio(1, contentMode: .fit)
             .padding(.vertical, 4)
@@ -92,10 +90,10 @@ struct CurveControls: View {
 /// output behind it, identity diagonal, quarter grid. Other channels' curves are drawn faintly
 /// so you see the whole adjustment while editing one.
 struct CurveEditor: View {
+    @Environment(AppModel.self) private var model
     @Binding var points: [CurvePoint]
     let channel: Int
     let others: Curves
-    let histogram: Histogram?
     @Binding var selected: Int?
 
     @State private var dragIndex: Int?
@@ -108,9 +106,10 @@ struct CurveEditor: View {
     private var tint: Color { [Color.primary, .red, .green, .blue][channel] }
 
     var body: some View {
+        let histogram = model.histogram         // read here, so the graph follows it
         GeometryReader { geo in
             let size = geo.size
-            Canvas { ctx, _ in draw(&ctx, size) }
+            Canvas { ctx, _ in draw(&ctx, size, histogram) }
                 .background(Color(nsColor: .textBackgroundColor).opacity(0.6))
                 .clipShape(RoundedRectangle(cornerRadius: 4))
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(.separator, lineWidth: 1))
@@ -127,7 +126,7 @@ struct CurveEditor: View {
         CGPoint(x: CGFloat(p.x) * s.width, y: (1 - CGFloat(p.y)) * s.height)
     }
 
-    private func draw(_ ctx: inout GraphicsContext, _ s: CGSize) {
+    private func draw(_ ctx: inout GraphicsContext, _ s: CGSize, _ histogram: Histogram?) {
         // Histogram (display-encoded output, close to the γ 2.2 axis).
         if let h = histogram {
             let bins = h.counts[0].count

@@ -34,7 +34,11 @@ final class AppModel {
     private(set) var files: [URL] = []
 
     var selection: URL? {
-        didSet { if oldValue != selection { scheduleDecode(debounce: false) } }
+        didSet {
+            guard oldValue != selection else { return }
+            open.update(from: recipe)
+            scheduleDecode(debounce: false)
+        }
     }
 
     /// Roll-level decode settings: identical for every frame of the roll.
@@ -79,6 +83,7 @@ final class AppModel {
         didSet {
             var changed = Set<URL>()
             for (k, v) in recipes where oldValue[k] != v { changed.insert(k) }
+            updateSummaries(changed, old: oldValue)
             markDirty(changed)
             scheduleThumbnails(changed)
             // Positive frames carry their own RAW white balance: re-decode when it changes.
@@ -87,6 +92,45 @@ final class AppModel {
                 scheduleDecode(debounce: true)
             }
             if let sel = selection, changed.contains(sel) { ensureCleanShadows() }
+        }
+    }
+
+    // MARK: - What the interface follows
+    //
+    // Views that read `recipes` or `recipe` are redrawn on every slider step. Everything but the
+    // photo itself reads these instead, which change only when the answer does.
+
+    /// The open frame's recipe in parts (menus, toolbar, inspector).
+    var open: OpenRecipe { openRecipe }
+    @ObservationIgnored private lazy var openRecipe = OpenRecipe(model: self)
+    /// Frames with the "edited" mark.
+    private(set) var editedFrames: Set<URL> = []
+    /// Goes up when some frame's `RollTraits` change. Lists over the whole roll follow this and read
+    /// the recipes through `_recipes`, which isn't tracked.
+    private var rollRevision = 0
+
+    /// The parts of a recipe that decide what can be exported or analysed.
+    private struct RollTraits: Equatable {
+        let geometry: Geometry, baseRect: CGRect?, standalone: Bool, source: SourceKind, toneSpace: InversionSpace
+        init(_ r: EditRecipe) {
+            geometry = r.geometry
+            baseRect = r.inversion.baseRect
+            standalone = r.inversion.standalone
+            source = r.source
+            toneSpace = r.toneSpace
+        }
+    }
+
+    private func updateSummaries(_ changed: Set<URL>, old: [URL: EditRecipe]) {
+        if let sel = selection, changed.contains(sel) || recipes[sel] == nil { open.update(from: recipe) }
+        let removed = old.keys.filter { recipes[$0] == nil }
+        var edited = editedFrames.subtracting(removed)
+        for url in changed {
+            if let r = recipes[url], r.countsAsEdited { edited.insert(url) } else { edited.remove(url) }
+        }
+        if edited != editedFrames { editedFrames = edited }
+        if !removed.isEmpty || changed.contains(where: { old[$0].map(RollTraits.init) != recipes[$0].map(RollTraits.init) }) {
+            rollRevision += 1
         }
     }
 
@@ -216,7 +260,8 @@ final class AppModel {
     var exportableCount: Int { files.filter(canExport).count }
 
     private func canExport(_ url: URL) -> Bool {
-        guard let r = recipes[url] else { return false }
+        _ = rollRevision
+        guard let r = _recipes[url] else { return false }
         return hasBase(r)
     }
 
@@ -360,6 +405,8 @@ final class AppModel {
         guard let preview, preview.url == selection else { return nil }
         return preview
     }
+
+    var hasPreview: Bool { currentDecode != nil }
 
     /// Oriented (rotated + flipped), uncropped negative.
     var orientedImage: CIImage? {
@@ -959,8 +1006,27 @@ final class AppModel {
                      tool: tool, output: exportSettings.format)
     }
 
+    @ObservationIgnored private var isMeasuringHistogram = false
+    @ObservationIgnored private var histogramIsStale = false
+
+    /// Measure the shown picture in the background. During a drag one measurement runs at a time,
+    /// with a pause in between, so it takes little from the preview; the last change always counts.
     func updateHistogram() {
-        histogram = shownImage(clip: false).flatMap { Analyzer.histogram($0) }
+        histogramIsStale = true
+        guard !isMeasuringHistogram else { return }
+        isMeasuringHistogram = true
+        Task {
+            while histogramIsStale {
+                histogramIsStale = false
+                let image = shownImage(clip: false)
+                let start = ContinuousClock.now
+                let new = await Task.detached(priority: .utility) { image.flatMap { Analyzer.histogram($0) } }.value
+                if new != histogram { histogram = new }
+                // It shares the GPU with the preview: the heavier the photo, the longer the pause.
+                try? await Task.sleep(for: max(.milliseconds(150), (ContinuousClock.now - start) * 8))
+            }
+            isMeasuringHistogram = false
+        }
     }
 
     // MARK: - Loupe / 1:1
@@ -1386,7 +1452,7 @@ final class AppModel {
 
     /// Full-resolution output size for the current geometry.
     var outputPixelSize: CGSize? {
-        currentDecode.map { Pipeline.outputSize(nativeSize: $0.nativeSize, recipe.geometry) }
+        currentDecode.map { Pipeline.outputSize(nativeSize: $0.nativeSize, open.geometry) }
     }
 
     /// Base sample rect in displayed orientation, for drawing.
@@ -1443,7 +1509,7 @@ final class AppModel {
 
     private(set) var isSmartAutoRunning = false
 
-    var canSmartAuto: Bool { recipe.isPositive && currentDecode != nil && !isSmartAutoRunning }
+    var canSmartAuto: Bool { open.isPositive && currentDecode != nil && !isSmartAutoRunning }
 
     /// Swap in a whole recipe. Undo and redo each put back exactly what they replaced, so
     /// edits made after a reset come back with Redo.
@@ -1611,8 +1677,9 @@ final class AppModel {
 
     /// Positive frames of the roll on the other rendering than the open one.
     var otherToneSpaceCount: Int {
-        let space = recipe.toneSpace
-        return recipes.values.filter { $0.isPositive && $0.toneSpace != space }.count
+        _ = rollRevision
+        let space = open.toneSpace
+        return _recipes.values.filter { $0.isPositive && $0.toneSpace != space }.count
     }
 
     /// Use this frame's positive rendering (Rec. 2020 or the old sRGB one) for the whole roll.
@@ -1650,7 +1717,7 @@ final class AppModel {
 
     /// The white balance the open positive frame is decoded with (its own, else as shot).
     var effectiveRawWhiteBalance: RawWhiteBalance? {
-        recipe.rawWhiteBalance ?? asShotWhiteBalance
+        open.rawWhiteBalance ?? asShotWhiteBalance
     }
 
     func setRawWhiteBalance(temperature: Float? = nil, tint: Float? = nil) {
@@ -1680,6 +1747,11 @@ final class AppModel {
         r.inversion.standalone ? nil : rollAnalysis?.inSpace(r.inversion.space)
     }
 
+    /// The roll analysis the open frame may use.
+    var openRollAnalysis: RollAnalysis? {
+        open.inversion.standalone ? nil : rollAnalysis?.inSpace(open.inversion.space)
+    }
+
     /// Can this frame be turned into a positive (shown as one, exported)?
     func hasBase(_ r: EditRecipe) -> Bool {
         r.isPositive || r.inversion.standalone || r.inversion.baseRect != nil || rollBaseRGB != nil
@@ -1693,8 +1765,8 @@ final class AppModel {
     }
 
     var isRollBaseFrame: Bool {
-        guard let url = selection, let rb = rollBase, !recipe.inversion.standalone else { return false }
-        return rb.frame == url.lastPathComponent && rb.rect == recipe.inversion.baseRect
+        guard let url = selection, let rb = rollBase, !open.inversion.standalone else { return false }
+        return rb.frame == url.lastPathComponent && rb.rect == open.inversion.baseRect
     }
 
     /// Roll base out of date after a decode change: re-measure it on a small decode of its frame.
@@ -1755,11 +1827,12 @@ final class AppModel {
         var out: [AnalysisCandidate] = []
         var uncropped = 0, noBase = 0
         let rb = rollBaseRGB != nil ? rollBase : nil
+        _ = rollRevision
         for url in files {
             let name = url.lastPathComponent
             guard !rollExcluded.contains(name) else { continue }
-            if let r = recipes[url], !r.isPositive, r.inversion.standalone { continue }
-            guard let r = recipes[url], r.geometry.crop != Geometry().crop else { uncropped += 1; continue }
+            if let r = _recipes[url], !r.isPositive, r.inversion.standalone { continue }
+            guard let r = _recipes[url], r.geometry.crop != Geometry().crop else { uncropped += 1; continue }
             guard !r.isPositive else { continue }        // digital frames aren't film
             guard !r.inversion.standalone else { continue }   // Single frame: on its own
             guard r.inversion.baseRect != nil || rb != nil else { noBase += 1; continue }
@@ -2067,7 +2140,7 @@ final class AppModel {
     }
 
     var canMatchReference: Bool {
-        referenceMeasured != nil && !isReferenceFrame && recipe.isRenderable
+        referenceMeasured != nil && !isReferenceFrame && open.isRenderable
     }
 
     /// Set temperature/tint so this frame's midtone grey-world balance matches the reference's.
@@ -2283,8 +2356,8 @@ extension AppModel {
     /// Frame + sample rect (source-normalised, y-up) used to neutralise: this frame's own base
     /// sample, else the roll base on its frame.
     var baseSampleSource: (url: URL, rect: CGRect)? {
-        if let sel = selection, let inv = recipes[sel]?.inversion, !inv.standalone,
-           let r = inv.baseRect { return (sel, r) }
+        if let sel = selection, !open.inversion.standalone,
+           let r = open.inversion.baseRect { return (sel, r) }
         if let rb = rollBase, let folder = folderURL {
             return (folder.appendingPathComponent(rb.frame), rb.rect)
         }

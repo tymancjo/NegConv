@@ -118,9 +118,7 @@ extension AppModel {
     /// Has the user changed anything? A negative also counts once it has its own film base. The
     /// inversion is otherwise ignored: its points are measured automatically.
     func isEdited(_ url: URL) -> Bool {
-        guard let r = recipes[url] else { return false }
-        if !r.isPositive, r.inversion.baseRect != nil || r.inversion.base != nil { return true }
-        return !r.isUntouched
+        editedFrames.contains(url)
     }
 
     /// Does `FrameBadges` show anything for this frame?

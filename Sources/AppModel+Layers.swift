@@ -4,8 +4,8 @@ import CoreGraphics
 /// Local adjustment layers: creation, selection, editing and keys.
 extension AppModel {
 
-    var selectedLayerIndex: Int? { recipe.layers.firstIndex { $0.id == selectedLayerID } }
-    var selectedLayer: AdjustLayer? { selectedLayerIndex.map { recipe.layers[$0] } }
+    var selectedLayerIndex: Int? { open.layers.firstIndex { $0.id == selectedLayerID } }
+    var selectedLayer: AdjustLayer? { selectedLayerIndex.map { open.layers[$0] } }
 
     /// Width / height of the framed (cropped) image in pixels, for sensible default shapes.
     private var framedAspect: CGFloat {

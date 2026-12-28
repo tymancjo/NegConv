@@ -6,9 +6,8 @@ struct LayersSection: View {
     @AppStorage("layerCurveExpanded") private var curveExpanded = false
 
     var body: some View {
-        @Bindable var model = model
 
-        Section {
+        InspectorGroup {
             HStack {
                 ViewThatFits(in: .horizontal) {
                     addButtons.labelStyle(.titleAndIcon)
@@ -26,7 +25,7 @@ struct LayersSection: View {
                 .disabled(model.selectedLayer == nil)
             }
 
-            ForEach(model.recipe.layers) { layer in
+            ForEach(model.open.layers) { layer in
                 row(layer)
             }
 
@@ -40,7 +39,7 @@ struct LayersSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(!model.recipe.isRenderable)
+        .disabled(!model.open.isRenderable)
     }
 
     private var addButtons: some View {
@@ -67,12 +66,13 @@ struct LayersSection: View {
             Toggle("", isOn: Binding(
                 get: { layer.enabled },
                 set: { on in
-                    if let i = model.recipe.layers.firstIndex(where: { $0.id == layer.id }) {
-                        model.recipe.layers[i].enabled = on
+                    if let i = model.open.layers.firstIndex(where: { $0.id == layer.id }) {
+                        model.open.layers[i].enabled = on
                     }
                 }))
                 .labelsHidden()
                 .toggleStyle(.checkbox)
+                .labeledContentStyle(.automatic)      // box in front of its title
             Image(systemName: layer.mask.kind.symbol)
                 .foregroundStyle(.secondary)
             Text(layer.name)
@@ -102,10 +102,10 @@ struct LayersSection: View {
 
     /// By id, not index: the graph may outlive its layer for a moment when that is deleted.
     private func layerCurves(_ id: UUID) -> Binding<Curves> {
-        Binding(get: { model.recipe.layers.first { $0.id == id }?.curves ?? Curves() },
+        Binding(get: { model.open.layers.first { $0.id == id }?.curves ?? Curves() },
                 set: { c in
-                    if let i = model.recipe.layers.firstIndex(where: { $0.id == id }) {
-                        model.recipe.layers[i].curves = c
+                    if let i = model.open.layers.firstIndex(where: { $0.id == id }) {
+                        model.open.layers[i].curves = c
                     }
                 })
     }
@@ -120,26 +120,26 @@ struct LayersSection: View {
 
     @ViewBuilder
     private func editor(_ i: Int) -> some View {
-        @Bindable var model = model
-        let layer = model.recipe.layers[i]
+        @Bindable var open = model.open
+        let layer = model.open.layers[i]
 
-        TextField("Name", text: $model.recipe.layers[i].name)
-        ValueSlider(title: "Exposure", value: $model.recipe.layers[i].exposureEV,
+        InspectorField("Name") { TextField("Name", text: $open.layers[i].name) }
+        ValueSlider(title: "Exposure", value: $open.layers[i].exposureEV,
                     range: -3...3, format: "%+.2f EV", defaultValue: 0)
-        ValueSlider(title: "Contrast", value: $model.recipe.layers[i].contrast,
+        ValueSlider(title: "Contrast", value: $open.layers[i].contrast,
                     range: -1...1, format: "", scale: 100, defaultValue: 0)
-        ValueSlider(title: "Highlights", value: $model.recipe.layers[i].highlights,
+        ValueSlider(title: "Highlights", value: $open.layers[i].highlights,
                     range: -1...1, format: "", scale: 100, defaultValue: 0)
-        ValueSlider(title: "Shadows", value: $model.recipe.layers[i].shadows,
+        ValueSlider(title: "Shadows", value: $open.layers[i].shadows,
                     range: -1...1, format: "", scale: 100, defaultValue: 0)
-        ValueSlider(title: "Temperature", value: $model.recipe.layers[i].temperature,
+        ValueSlider(title: "Temperature", value: $open.layers[i].temperature,
                     range: -1...1, format: "%+.2f", scale: 100, defaultValue: 0)
-        ValueSlider(title: "Tint", value: $model.recipe.layers[i].tint,
+        ValueSlider(title: "Tint", value: $open.layers[i].tint,
                     range: -1...1, format: "%+.2f", scale: 100, defaultValue: 0)
-        ValueSlider(title: "Saturation", value: $model.recipe.layers[i].saturation,
+        ValueSlider(title: "Saturation", value: $open.layers[i].saturation,
                     range: -1...1, format: "", scale: 100, defaultValue: 0)
         DisclosureGroup(isExpanded: $curveExpanded) {
-            CurveControls(curves: layerCurves(layer.id), histogram: model.histogram)
+            CurveControls(curves: layerCurves(layer.id))
                 .id(layer.id)
         } label: {
             HStack {
@@ -149,18 +149,19 @@ struct LayersSection: View {
                 }
             }
         }
-        ValueSlider(title: "Opacity", value: $model.recipe.layers[i].opacity,
+        ValueSlider(title: "Opacity", value: $open.layers[i].opacity,
                     range: 0...1, format: "", scale: 100, defaultValue: 1, scaledFormat: "%.0f %%")
         if layer.mask.kind == .radial {
-            ValueSlider(title: "Feather", value: $model.recipe.layers[i].mask.feather,
+            ValueSlider(title: "Feather", value: $open.layers[i].mask.feather,
                         range: 0...1, format: "", scale: 100, defaultValue: LayerMask().feather,
                         scaledFormat: "%.0f %%")
         }
-        MaskRangeControls(mask: $model.recipe.layers[i].mask)
+        MaskRangeControls(mask: $open.layers[i].mask)
         HStack {
             Toggle(layer.mask.kind == .radial ? "Outside" : "Invert",
-                   isOn: $model.recipe.layers[i].mask.invert)
+                   isOn: $open.layers[i].mask.invert)
                 .toggleStyle(.checkbox)
+                .labeledContentStyle(.automatic)      // box in front of its title
                 .disabled(layer.mask.kind == .full && !layer.mask.hasRanges)
                 .help(invertHelp(layer.mask.kind))
             Toggle("Show Mask (M)", isOn: Binding(
@@ -170,6 +171,7 @@ struct LayersSection: View {
                     if on { model.tool = .mask }
                 }))
                 .toggleStyle(.checkbox)
+                .labeledContentStyle(.automatic)      // box in front of its title
             Spacer()
             Button("Reset") {
                 model.updateSelectedLayer { l in

@@ -78,9 +78,9 @@ struct ShootingDataSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
+        @Bindable var open = model.open
         let roll = model.rollMeta
-        Section {
+        InspectorGroup {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(roll.cameraSummary.isEmpty ? "No roll info" : roll.cameraSummary)
@@ -93,21 +93,31 @@ struct ShootingDataSection: View {
                     .help("Camera, film, ISO, development, date, credits for the whole roll (⌘I)")
             }
 
-            OptionalDatePicker(title: "Date & time", date: $model.recipe.meta.date,
+            OptionalDatePicker(title: "Date & time", date: $open.meta.date,
                                components: [.date, .hourAndMinute],
                                fallback: roll.date.map { $0.formatted(date: .abbreviated, time: .omitted) })
-            TextField("Aperture  f/", value: $model.recipe.meta.aperture, format: .number,
-                      prompt: Text("8"))
-            TextField("Shutter", text: $model.recipe.meta.shutter, prompt: Text("1/125"))
-            if !model.recipe.meta.shutter.isEmpty, model.recipe.meta.exposureTime == nil {
+            InspectorField("Aperture  f/") {
+                TextField("Aperture  f/", value: $open.meta.aperture, format: .number,
+                          prompt: Text("8"))
+            }
+            InspectorField("Shutter") {
+                TextField("Shutter", text: $open.meta.shutter, prompt: Text("1/125"))
+            }
+            if !model.open.meta.shutter.isEmpty, model.open.meta.exposureTime == nil {
                 Text("Use 1/125, 1/2, 2 or 2s").font(.caption).foregroundStyle(.orange)
             }
-            TextField("Lens", text: $model.recipe.meta.lens,
-                      prompt: Text(roll.lens.isEmpty ? "roll lens" : roll.lens))
-            TextField("Focal length (mm)", value: $model.recipe.meta.focalLength, format: .number,
-                      prompt: Text(roll.focalLength.map { "\(Int($0))" } ?? "mm"))
-            TextField("Caption", text: $model.recipe.meta.caption, axis: .vertical)
-                .lineLimit(1...3)
+            InspectorField("Lens") {
+                TextField("Lens", text: $open.meta.lens,
+                          prompt: Text(roll.lens.isEmpty ? "roll lens" : roll.lens))
+            }
+            InspectorField("Focal length (mm)") {
+                TextField("Focal length (mm)", value: $open.meta.focalLength, format: .number,
+                          prompt: Text(roll.focalLength.map { "\(Int($0))" } ?? "mm"))
+            }
+            InspectorField("Caption") {
+                TextField("Caption", text: $open.meta.caption, axis: .vertical)
+                    .lineLimit(1...3)
+            }
         } header: {
             Text("Shooting Data")
         } footer: {
@@ -129,6 +139,7 @@ struct OptionalDatePicker: View {
         HStack {
             Toggle(title, isOn: Binding(get: { date != nil },
                                         set: { date = $0 ? (date ?? Date()) : nil }))
+                .labeledContentStyle(.automatic)
             Spacer()
             if let d = date {
                 DatePicker("", selection: Binding(get: { d }, set: { date = $0 }),

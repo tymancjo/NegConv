@@ -240,7 +240,7 @@ enum HelpContent {
         ]),
         HelpStep(title: "Levels & curves", body: [
             "Levels: per channel first, then RGB — trims on the print.",
-            "Curves (RGB / R / G / B): click to add a point (it lands on the curve), drag to move (hold ⇧ for fine), drag a point off the graph to remove it (red ring) or use −. End points move like levels black / white. In / Out are shown 0–255, with the result's histogram behind the graph."
+            "Curves (RGB / R / G / B): click to add a point (it lands on the curve), drag to move (hold ⇧ for fine), drag a point off the graph to remove it (red ring) or use −. End points move like levels black / white. In / Out are shown 0–255, with the result's histogram behind the graph. View ▸ Histogram Above Inspector shows a larger one with clipping percentages."
         ]),
         HelpStep(title: "Colour mixer", body: [
             "**⌥⌘M** and click a colour (e.g. the sky), then shift its hue / saturation / luminance. Works in B&W too — it runs before Presence."

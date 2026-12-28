@@ -56,6 +56,7 @@ struct NegConvApp: App {
             CommandGroup(after: .sidebar) {
                 SurroundPicker()
                 ColouredInspectorToggle()
+                TopHistogramToggle()
             }
             CommandGroup(before: .sidebar) {
                 // Bare G / E are handled by the key monitor (not while typing in a field).
@@ -129,8 +130,8 @@ struct NegConvApp: App {
                 }
                 .disabled(model.selection == nil)
                 Divider()
-                Button(model.recipe.isPositive ? "Switch Frame to Negative" : "Switch Frame to Positive (Digital Photo)") {
-                    model.setSource(model.recipe.isPositive ? .negative : .positive)
+                Button(model.open.isPositive ? "Switch Frame to Negative" : "Switch Frame to Positive (Digital Photo)") {
+                    model.setSource(model.open.isPositive ? .negative : .positive)
                 }
                 .disabled(model.selection == nil)
                 Button("Sample Film Base (W)") { model.toggleTool(.sampleBase) }

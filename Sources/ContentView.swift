@@ -69,54 +69,7 @@ struct ContentView: View {
             if model.referenceSideBySide {
                 ReferencePane()
             }
-            GeometryReader { geo in
-            ZStack {
-                PreviewView(image: model.displayImage, detail: model.detailRequest, fitZoom: model.fitZoom,
-                            surround: surround)
-                if model.magnifierTool {
-                    MagnifierInteraction(viewSize: geo.size)
-                }
-                Color.clear
-                    .allowsHitTesting(false)
-                    .onAppear { model.previewFrameInWindow = geo.frame(in: .global) }
-                    .onChange(of: geo.frame(in: .global)) { _, f in model.previewFrameInWindow = f }
-                if let oriented = model.orientedImage {
-                    switch model.tool {
-                    case .crop:
-                        CropOverlay(imageSize: oriented.extent.size, zoom: model.fitZoom,
-                                    crop: $model.recipe.geometry.crop)
-                    case .sampleBase:
-                        BaseSampleOverlay(imageSize: oriented.extent.size, zoom: model.fitZoom,
-                                          existing: model.orientedBaseRect) { rect in
-                            model.sampleBase(orientedRect: rect)
-                        }
-                    case .spot:
-                        SpotOverlay(viewSize: geo.size)
-                    case .straighten:
-                        StraightenOverlay(imageSize: oriented.extent.size, zoom: model.fitZoom) { a, b in
-                            model.straighten(lineFrom: a, to: b)
-                        }
-                    case .colorPick:
-                        if let shown = model.displayImage {
-                            WhiteBalanceOverlay(imageSize: shown.extent.size, zoom: model.fitZoom,
-                                                message: "Click the colour you want to adjust (e.g. the sky)") { p in
-                                model.pickColorBand(at: p)
-                            }
-                        }
-                    case .whiteBalance:
-                        if let shown = model.displayImage {
-                            WhiteBalanceOverlay(imageSize: shown.extent.size, zoom: model.fitZoom) { p in
-                                model.pickWhiteBalance(at: p)
-                            }
-                        }
-                    case .mask:
-                        LayerOverlay(viewSize: geo.size)
-                    case .none:
-                        EmptyView()
-                    }
-                }
-            }
-            }
+            PhotoArea(surround: surround)
             }
             }
             }
@@ -169,7 +122,7 @@ struct ContentView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if model.viewMode == .loupe, model.tool == .none, model.orientedImage != nil, !model.recipe.isRenderable {
+                if model.viewMode == .loupe, model.tool == .none, model.hasPreview, !model.open.isRenderable {
                     Label("Sample the film base (W) to invert", systemImage: "eyedropper")
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .background(.regularMaterial, in: Capsule())
@@ -188,16 +141,7 @@ struct ContentView: View {
                     .inspectorColumnWidth(min: 300, ideal: 360, max: 560)
             }
         }
-        .task(id: model.referenceKey) {
-            try? await Task.sleep(for: .milliseconds(80))     // coalesce edits of the reference
-            guard !Task.isCancelled else { return }
-            await model.renderReference()
-        }
-        .task(id: model.histogramKey) {
-            try? await Task.sleep(for: .milliseconds(60))     // coalesce slider drags
-            guard !Task.isCancelled else { return }
-            model.updateHistogram()
-        }
+        .background { BackgroundWork() }
         .sheet(isPresented: $model.isPasteSheetShown) {
             PasteSettingsSheet()
         }
@@ -276,12 +220,12 @@ struct ContentView: View {
                     Label("Layers", systemImage: "square.2.layers.3d")
                 }
                 .help("Local adjustments: gradient, radial, brightness and colour masks (M shows the mask)")
-                .disabled(!model.recipe.isRenderable)
+                .disabled(!model.open.isRenderable)
                 Toggle(isOn: toolBinding(.sampleBase)) {
                     Label("Sample Film Base", systemImage: "eyedropper")
                 }
                 .help("Sample film base (W)")
-                .disabled(model.recipe.isPositive)
+                .disabled(model.open.isPositive)
                 Toggle(isOn: Binding(get: { model.referenceSideBySide },
                                      set: { on in
                                          if on && model.referenceURL == nil { model.setReference() }
@@ -349,6 +293,82 @@ struct ContentView: View {
 
     private func toolBinding(_ t: EditTool) -> Binding<Bool> {
         Binding(get: { model.tool == t }, set: { on in model.tool = on ? t : .none })
+    }
+}
+
+/// The photo and the overlay of the active tool. The one part of the window that has to follow every
+/// slider step, so it is a view of its own.
+private struct PhotoArea: View {
+    @Environment(AppModel.self) private var model
+    let surround: Surround
+
+    var body: some View {
+        @Bindable var model = model
+        GeometryReader { geo in
+        ZStack {
+            PreviewView(image: model.displayImage, detail: model.detailRequest, fitZoom: model.fitZoom,
+                        surround: surround)
+            if model.magnifierTool {
+                MagnifierInteraction(viewSize: geo.size)
+            }
+            Color.clear
+                .allowsHitTesting(false)
+                .onAppear { model.previewFrameInWindow = geo.frame(in: .global) }
+                .onChange(of: geo.frame(in: .global)) { _, f in model.previewFrameInWindow = f }
+            if let oriented = model.orientedImage {
+                switch model.tool {
+                case .crop:
+                    CropOverlay(imageSize: oriented.extent.size, zoom: model.fitZoom,
+                                crop: $model.recipe.geometry.crop)
+                case .sampleBase:
+                    BaseSampleOverlay(imageSize: oriented.extent.size, zoom: model.fitZoom,
+                                      existing: model.orientedBaseRect) { rect in
+                        model.sampleBase(orientedRect: rect)
+                    }
+                case .spot:
+                    SpotOverlay(viewSize: geo.size)
+                case .straighten:
+                    StraightenOverlay(imageSize: oriented.extent.size, zoom: model.fitZoom) { a, b in
+                        model.straighten(lineFrom: a, to: b)
+                    }
+                case .colorPick:
+                    if let shown = model.displayImage {
+                        WhiteBalanceOverlay(imageSize: shown.extent.size, zoom: model.fitZoom,
+                                            message: "Click the colour you want to adjust (e.g. the sky)") { p in
+                            model.pickColorBand(at: p)
+                        }
+                    }
+                case .whiteBalance:
+                    if let shown = model.displayImage {
+                        WhiteBalanceOverlay(imageSize: shown.extent.size, zoom: model.fitZoom) { p in
+                            model.pickWhiteBalance(at: p)
+                        }
+                    }
+                case .mask:
+                    LayerOverlay(viewSize: geo.size)
+                case .none:
+                    EmptyView()
+                }
+            }
+        }
+        }
+    }
+}
+
+/// Renders the reference and measures the histogram when they are out of date. Shows nothing.
+private struct BackgroundWork: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Color.clear
+            .task(id: model.referenceKey) {
+                try? await Task.sleep(for: .milliseconds(80))     // coalesce edits of the reference
+                guard !Task.isCancelled else { return }
+                await model.renderReference()
+            }
+            .task(id: model.histogramKey) {
+                model.updateHistogram()
+            }
     }
 }
 

@@ -57,6 +57,7 @@ struct MaskRangeControls: View {
         HStack {
             Toggle(title, isOn: isOn)
                 .toggleStyle(.checkbox)
+                .labeledContentStyle(.automatic)      // box in front of its title
                 .help(help)
             Spacer()
             value()
