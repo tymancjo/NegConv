@@ -938,6 +938,7 @@ final class AppModel {
         if o.exposure {
             r.tone.exposureEV = s.tone.exposureEV
             r.tone.contrast = s.tone.contrast
+            r.tone.clarity = s.tone.clarity
         }
         if o.whiteBalance {
             r.tone.temperature = s.tone.temperature
@@ -1701,7 +1702,7 @@ final class AppModel {
             if wasNegative { r.toneSpace = .rec2020 }       // no positive look to keep
             if !r.paper.enabled { r.paper = .digital }
         case .negative:
-            if r.paper == .digital || r.paper.curve == .agx { r.paper = Paper() }   // AgX is positive-only
+            if r.paper == .digital || r.paper.curve != .filmic { r.paper = Paper() }   // Slide and AgX are positive-only
             r.rawWhiteBalance = nil
             r.denoise = Denoise()
             r.grain = Grain()

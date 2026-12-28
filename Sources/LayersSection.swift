@@ -128,6 +128,8 @@ struct LayersSection: View {
                     range: -3...3, format: "%+.2f EV", defaultValue: 0)
         ValueSlider(title: "Contrast", value: $open.layers[i].contrast,
                     range: -1...1, format: "", scale: 100, defaultValue: 0)
+        ValueSlider(title: "Clarity", value: $open.layers[i].clarity,
+                    range: -1...1, format: "", scale: 100, defaultValue: 0)
         ValueSlider(title: "Highlights", value: $open.layers[i].highlights,
                     range: -1...1, format: "", scale: 100, defaultValue: 0)
         ValueSlider(title: "Shadows", value: $open.layers[i].shadows,

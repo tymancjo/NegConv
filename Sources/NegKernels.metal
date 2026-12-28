@@ -132,6 +132,21 @@ float4 negToneGuide(sample_t s, float3 gain) {
     return float4(ev, ev * ev, 0.0, 1.0);
 }
 
+/// The same at a quarter of the size: each pixel averages (ev, ev²) of the 4 × 4 it covers, so the
+/// means and variances the guided filter needs stay right.
+float4 negToneGuideDown(coreimage::sampler s, float3 gain, float2 origin, coreimage::destination dest) {
+    float2 p = origin + dest.coord() * 4.0;
+    float2 sum = float2(0.0);
+    for (int y = 0; y < 4; y++) {
+        for (int x = 0; x < 4; x++) {
+            float4 c = s.sample(s.transform(p + float2(float(x) - 1.5, float(y) - 1.5)));
+            float ev = toneEV(c.rgb / max(c.a, 1.0e-6) * gain);
+            sum += float2(ev, ev * ev);
+        }
+    }
+    return float4(sum / 16.0, 0.0, 1.0);
+}
+
 /// Guided-filter coefficients from the blurred (ev, ev²): a = var / (var + ε), b = (1 − a)·mean.
 /// Flat areas (var ≪ ε) → a ≈ 0, the map is the local mean (texture ignored); strong edges
 /// (var ≫ ε) → a ≈ 1, the map follows the pixel (no halo across the edge).
@@ -142,6 +157,13 @@ float4 negToneCoef(sample_t m, float eps) {
     return float4(a, (1.0 - a) * mean, 0.0, 1.0);
 }
 
+
+/// Clarity's brightness map: two guided filters (large and small features) blended into one,
+/// base = r · ev + g. b carries the layers' Clarity (Σ mask · amount) to negTone.
+float4 negClarityGuide(sample_t large, sample_t small, sample_t local) {
+    float2 ab = mix(small.rg, large.rg, 0.65);
+    return float4(ab, local.r, 1.0);
+}
 
 /// Density inversion of a linear, camera-scanned colour negative.
 ///
@@ -180,7 +202,9 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
                float2 wide /* x = 1: Rec. 2020 rendering, y = highlight slope − 1 */,
                sample_t local /* layers: Σ mask · (highlights, shadows, contrast) */,
                sample_t clean /* noise-free copy of s for lifted shadows (ShadowCleaner) */,
-               float smart /* 1 = raised shadows use it */) {
+               float smart /* 1 = raised shadows use it */,
+               sample_t fine /* Clarity's brightness map + the layers' amount (negClarityGuide) */,
+               float clarity) {
     float3 lin = unpremul(s) * gain;
     // Layers add to the global sliders where their mask is, so both use one brightness map.
     float2 hs = clamp(sliders.xy + local.rg, float2(-1.0), float2(1.0));
@@ -230,6 +254,17 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
             lin *= exp2(dh + 1.5 * hs.y * ws);
         }
     }
+    // Clarity: medium-size detail = brightness minus an edge-aware smooth map of it, in EV. It is
+    // stretched (or, below 0, flattened) with one gain for R, G, B, so colour ratios stay. The map
+    // follows strong edges, so there is no halo around a tree against the sky; tanh limits the
+    // rest. Fades out in the deepest tones, where detail is mostly noise.
+    float clear = clamp(clarity + fine.b, -1.0, 1.0);
+    if (clear != 0.0) {
+        float ev = toneEV((smart > 0.5 ? unpremul(clean) : unpremul(s)) * gain);
+        float detail = ev - (fine.r * ev + fine.g);
+        float k = clear * (clear > 0.0 ? 1.6 : 0.8);
+        lin *= exp2(k * 0.9 * tanh(detail / 0.9) * smoothstep(-7.0, -4.0, toneEV(lin)));
+    }
     // Contrast: slope 2^(0.8 · c) in log light around the scene brightness that the base
     // curve shows as mid-grey, one gain for R, G, B (colour ratios kept). Before the curve, so
     // raised highlights still roll off. Constant gain beyond ±5 EV: deep-shadow noise isn't
@@ -248,7 +283,11 @@ float4 negTone(sample_t s, sample_t guide, float3 gain,
         float3 c = max(srgbTo2020(lin), float3(0.0));
         float Y = max(dot(c, float3(0.2627, 0.6780, 0.0593)), 1.0e-6);
         float3 keep = c * (filmicTone(float3(Y), paper, soft).x / Y);
-        lin = rec2020ToSRGB(mix(keep, filmicTone(c, paper, soft), 0.4));
+        // Near zero that factor breaks down: smart Shadows can leave channels at or below 0, and
+        // the result jumps to black or to a pure colour. There it fades to per channel only,
+        // which always lands on the curve's black. 0.002 is ≈ 6.5 EV below mid-grey.
+        const float k2 = 2.0e-3 * 2.0e-3;
+        lin = rec2020ToSRGB(mix(filmicTone(c, paper, soft), keep, 0.6 * Y * Y / (Y * Y + k2)));
     } else if (paper.x > 0.5) {
         lin = filmicTone(lin, paper, soft);
     }

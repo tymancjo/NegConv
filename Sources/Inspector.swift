@@ -156,12 +156,15 @@ struct ExposureSection: View {
                     Label(model.isSmartAutoRunning ? "Looking at the Photo…" : "Smart Auto", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
                 }
                 .disabled(!model.canSmartAuto)
-                .help("A starting point for this photo (⌘U): sets Exposure, Highlights, Shadows and the black level. ⌘Z takes it back.")
+                .help("A starting point for this photo (⌘U): sets Exposure, Highlights, Shadows and the black and white levels. ⌘Z takes it back.")
             }
             ValueSlider(title: "Exposure", value: $open.tone.exposureEV,
                         range: -3...3, format: "%+.2f EV")
             ValueSlider(title: "Contrast", value: $open.tone.contrast,
                         range: -1...1, format: "%+.0f", scale: 100)
+            ValueSlider(title: "Clarity", value: $open.tone.clarity,
+                        range: -1...1, format: "%+.0f", scale: 100)
+                .help("Local contrast: brings out branches, ridges and clouds without changing the overall brightness. Below 0 it softens them.")
             ValueSlider(title: "Highlights", value: $open.tone.highlights,
                         range: -1...1, format: "%+.0f", scale: 100)
             ValueSlider(title: "Shadows", value: $open.tone.shadows,
@@ -448,6 +451,10 @@ struct PaperSection: View {
                 Text("AgX (as in Blender): colours are pulled slightly toward each other before a log curve, so very bright, saturated areas fade smoothly to white instead of shifting hue or clipping per channel. Softer, film-like highlights; Punchy adds contrast and saturation, Golden a warm print look. Set brightness with Exposure.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            } else if model.open.isPositive && paper.curve == .slide {
+                Text("Like slide film: steep middle tones, deep blacks and slightly stronger colours. It holds less range than Standard, so expose for the bright or for the dark parts. Same controls as Paper.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             } else if model.open.isPositive {
                 Text("The default look of a digital frame: a filmic curve on the linear RAW decode (contrast pivots on mid-grey, soft highlight roll-off and toe). Same controls as Paper.")
                     .font(.caption)
@@ -483,7 +490,7 @@ struct PaperSection: View {
                 ValueSlider(title: "Contrast (grade)", value: $open.paper.grade,
                             range: 0.6...2.4, format: "%.2f", defaultValue: Paper().grade)
                 ValueSlider(title: "Paper black", value: $open.paper.blackDensity,
-                            range: 1.2...2.4, format: "D %.2f", defaultValue: Paper().blackDensity)
+                            range: 1.2...3.0, format: "D %.2f", defaultValue: Paper().blackDensity)
                 ValueSlider(title: "Highlight roll-off", value: $open.paper.shoulder,
                             range: 0.05...0.8, format: "%.2f", defaultValue: Paper().shoulder)
                 ValueSlider(title: "Shadow roll-off", value: $open.paper.toe,
@@ -495,7 +502,7 @@ struct PaperSection: View {
         Binding(get: { model.open.paper.curve },
                 set: { c in
                     guard c != model.open.paper.curve else { return }
-                    model.open.paper = c == .agx ? .agx : .digital
+                    model.open.paper = .base(c)
                 })
     }
 
@@ -505,7 +512,7 @@ struct PaperSection: View {
         let p = model.open.paper
         guard model.open.isPositive else { return Paper(enabled: p.enabled) }
         if p.curve == .agx { var a = Paper.agx; a.look = p.look; a.enabled = p.enabled; return a }
-        return .digital
+        return .base(p.curve)
     }
 
     private func presetButton(_ title: String, _ grade: Float) -> some View {

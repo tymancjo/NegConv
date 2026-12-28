@@ -146,11 +146,12 @@ enum Pipeline {
 
     // MARK: Tone
 
-    /// Exposure/WB gain → highlights/shadows → contrast → optional paper (base) curve → levels, in one kernel.
+    /// Exposure/WB gain → highlights/shadows → clarity → contrast → optional paper (base) curve → levels, in one kernel.
     /// `clean`: noise-free copy of `image` (ShadowCleaner) → raised Shadows use the smart lift.
     static func toned(_ image: CIImage, _ t: Tone, _ p: Paper = Paper(), wide: Bool = false,
-                      local: CIImage? = nil, clean: CIImage? = nil) -> CIImage {
-        guard t != Tone() || p.enabled || local != nil else { return image }
+                      local: CIImage? = nil, localClarity: CIImage? = nil,
+                      clean: CIImage? = nil) -> CIImage {
+        guard t != Tone() || p.enabled || local != nil || localClarity != nil else { return image }
         let l = t.levels
         func v3(_ a: Float, _ b: Float, _ c: Float) -> CIVector {
             CIVector(x: CGFloat(a), y: CGFloat(b), z: CGFloat(c))
@@ -158,6 +159,8 @@ enum Pipeline {
         let g = t.gain
         let cdl = p.look.cdl
         let guide = (t.highlights != 0 || t.shadows != 0 || local != nil) ? toneGuide(clean ?? image, gain: g) : identityGuide(image.extent)
+        let fine = t.clarity != 0 || localClarity != nil
+            ? clarityGuide(clean ?? image, gain: g, local: localClarity) : nil
         return Kernels.tone.apply(extent: image.extent, arguments: [
             image,
             guide,
@@ -176,7 +179,9 @@ enum Pipeline {
             CIVector(x: wide ? 1 : 0, y: CGFloat(highlightSlope(gain: g) - 1)),
             local ?? CIImage(color: .black).cropped(to: image.extent),
             clean ?? image,
-            NSNumber(value: clean == nil ? 0 : 1)
+            NSNumber(value: clean == nil ? 0 : 1),
+            fine ?? identityGuide(image.extent),
+            NSNumber(value: fine == nil ? 0 : t.clarity)
         ]) ?? image
     }
 
@@ -199,20 +204,46 @@ enum Pipeline {
     /// Coefficients (r = a̅, g = b̅) of a self-guided filter on log luminance, for `negTone`'s local
     /// Highlights / Shadows: base = a̅ · ev + b̅ is an edge-aware, smooth brightness map.
     /// Two Gaussian blurs of opaque images; frame edges are clamped so they don't darken.
-    static func toneGuide(_ image: CIImage, gain: SIMD3<Float>) -> CIImage {
+    static func toneGuide(_ image: CIImage, gain: SIMD3<Float>, size: CGFloat = toneGuideSigma,
+                          eps: Float = toneGuideEps) -> CIImage {
         let e = image.extent
-        let sigma = Double(max(e.width, e.height) * toneGuideSigma)
-        guard sigma >= 0.5,
-              let ev = Kernels.toneGuide.apply(extent: e, arguments: [
-                image, CIVector(x: CGFloat(gain.x), y: CGFloat(gain.y), z: CGFloat(gain.z))
-              ])
-        else { return identityGuide(e) }
+        let sigma = Double(max(e.width, e.height) * size)
+        guard sigma >= 0.5 else { return identityGuide(e) }
+        let g = CIVector(x: CGFloat(gain.x), y: CGFloat(gain.y), z: CGFloat(gain.z))
+        // The map is so smooth that a quarter of the size is enough, at a fraction of the time.
+        // Small pictures (thumbnails) stay at full size.
+        let small = max(e.width, e.height) >= 1600
+        let k: CGFloat = small ? 4 : 1
+        let work = small ? CGRect(x: 0, y: 0, width: (e.width / k).rounded(.up), height: (e.height / k).rounded(.up)) : e
+        let ev = small
+            ? Kernels.toneGuideDown.apply(extent: work, roiCallback: { _, r in
+                CGRect(x: e.minX + r.minX * k, y: e.minY + r.minY * k, width: r.width * k, height: r.height * k)
+                    .insetBy(dx: -1, dy: -1)
+              }, arguments: [image.clampedToExtent(), g, CIVector(x: e.minX, y: e.minY)])
+            : Kernels.toneGuide.apply(extent: e, arguments: [image, g])
         func blur(_ i: CIImage) -> CIImage {
-            i.clampedToExtent().applyingGaussianBlur(sigma: sigma).cropped(to: e)
+            i.clampedToExtent().applyingGaussianBlur(sigma: sigma / Double(k)).cropped(to: work)
         }
-        guard let coef = Kernels.toneCoef.apply(extent: e, arguments: [blur(ev), NSNumber(value: toneGuideEps)])
+        guard let ev, let coef = Kernels.toneCoef.apply(extent: work, arguments: [blur(ev), NSNumber(value: eps)])
         else { return identityGuide(e) }
-        return blur(coef)
+        guard small else { return blur(coef) }
+        return blur(coef).clampedToExtent()
+            .transformed(by: CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: e.minX, ty: e.minY))
+            .cropped(to: e)
+    }
+
+    /// Clarity works on features up to about these sizes (σ as a fraction of the long edge), and
+    /// takes brightness steps well above √ε ≈ 0.3 EV for edges, which it leaves alone.
+    static let claritySigmas: (large: CGFloat, small: CGFloat) = (0.02, 0.005)
+    static let clarityEps: Float = 0.1
+
+    /// Brightness map for Clarity, plus the layers' amount (`local`) in its blue channel.
+    static func clarityGuide(_ image: CIImage, gain: SIMD3<Float>, local: CIImage?) -> CIImage? {
+        Kernels.clarityGuide.apply(extent: image.extent, arguments: [
+            toneGuide(image, gain: gain, size: claritySigmas.large, eps: clarityEps),
+            toneGuide(image, gain: gain, size: claritySigmas.small, eps: clarityEps),
+            local ?? CIImage(color: .black).cropped(to: image.extent)
+        ])
     }
 
     /// a = 1, b = 0: the brightness map is the pixel itself (global behaviour).
@@ -310,9 +341,10 @@ enum Pipeline {
         let toned = locallySaturated(
             presenced(colorMixed(locallyCurved(curved(toned(exposed, r.tone, r.paper, wide: r.isWide,
                                                                 local: localTone(masks, extent: framed.extent),
+                                                                localClarity: localClarity(masks, extent: framed.extent),
                                                                 clean: quiet),
                                                           r.curves), masks),
-                                 r.color, wide: r.isWide), r.presence),
+                                 r.color, wide: r.isWide), r.paper.presence(r.presence)),
             masks)
             .cropped(to: framed.extent)     // nothing outside the frame, ever
         let sharp = sharpened(toned, r.sharpen, detailScale: detailScale)
@@ -468,6 +500,7 @@ enum Kernels {
     static let invert: CIColorKernel = load("negInvert")
     static let tone: CIColorKernel = load("negTone")
     static let toneGuide: CIColorKernel = load("negToneGuide")
+    static let toneGuideDown: CIKernel = loadGeneral("negToneGuideDown")
     static let toneCoef: CIColorKernel = load("negToneCoef")
     static let colorMix: CIColorKernel = load("negColorMix")
     static let presence: CIColorKernel = load("negPresence")
@@ -489,6 +522,7 @@ enum Kernels {
     static let panoDetail: CIColorKernel = load("negPanoDetail")
     static let panoTones: CIColorKernel = load("negPanoTones")
     static let panoMerge: CIColorKernel = load("negPanoMerge")
+    static let clarityGuide: CIColorKernel = load("negClarityGuide")
     static let localAdd: CIColorKernel = load("negLocalAdd")
     static let localBlend: CIColorKernel = load("negLocalBlend")
     static let maskOverlay: CIColorKernel = load("negMaskOverlay")

@@ -304,6 +304,9 @@ struct Tone: Codable, Equatable {
     /// −1…+1. Same maths as a layer's Contrast (they add up): slope around mid-grey in log light,
     /// before the paper / base curve.
     var contrast: Float = 0
+    /// −1…+1. Local contrast of medium-size detail (branches, ridges, clouds), edge-aware, before
+    /// the paper / base curve. Adds up with the layers' Clarity.
+    var clarity: Float = 0
 
     /// Linear per-channel gain = exposure × white balance.
     var gain: SIMD3<Float> {
@@ -386,7 +389,8 @@ struct Paper: Codable, Equatable {
     /// Exposure shift into the curve, in EV (0 for prints). The digital base curve uses it so
     /// a camera's linear decode (mid-grey well below 18 %) lands where Apple's rendering puts it.
     var offsetEV: Float = 0
-    /// Which tone curve: the parametric filmic curve above, or AgX (positive frames).
+    /// Which tone curve: the parametric filmic curve above, the same curve as
+    /// Slide, or AgX (the last two on positive frames only).
     var curve: BaseCurve = .filmic
     /// AgX look (ASC CDL after the AgX sigmoid). Ignored by the filmic curve.
     var look: AgXLook = .none
@@ -403,6 +407,28 @@ struct Paper: Codable, Equatable {
     /// AgX base look for positive frames: same input offset as `digital`, so mid-grey lands at
     /// the same brightness (≈ 29 %) and only the highlight / colour behaviour changes.
     static let agx = Paper(enabled: true, offsetEV: 0.6, curve: .agx)
+
+    /// Slide-film look for positive frames: the filmic curve with a steep middle, deep blacks and a
+    /// little more colour. As with a real slide you expose for the lights or for the darks.
+    static let slide = Paper(enabled: true, grade: 1.42, blackDensity: 2.8,
+                             shoulder: 0.32, toe: 0.33, offsetEV: 0.6, curve: .slide)
+
+    /// The Presence to apply with this curve: slide film brings 6 % more saturation.
+    func presence(_ p: Presence) -> Presence {
+        guard enabled, curve == .slide else { return p }
+        var p = p
+        p.saturation = (1 + p.saturation) * 1.06 - 1
+        return p
+    }
+
+    /// A base curve's untouched look on a positive frame.
+    static func base(_ curve: BaseCurve) -> Paper {
+        switch curve {
+        case .filmic: .digital
+        case .slide: .slide
+        case .agx: .agx
+        }
+    }
 
     /// ln of paper-black reflectance relative to paper white.
     var lnBlack: Float { -blackDensity * logf(10) }
@@ -611,7 +637,8 @@ extension Tone {
                   levels: c.value(.levels, d.levels),
                   highlights: c.value(.highlights, d.highlights),
                   shadows: c.value(.shadows, d.shadows),
-                  contrast: c.value(.contrast, d.contrast))
+                  contrast: c.value(.contrast, d.contrast),
+                  clarity: c.value(.clarity, d.clarity))
     }
 }
 
@@ -745,9 +772,15 @@ extension EditRecipe {
 
 /// Base tone curve choice. Raw values are stored in recipes and presets.
 enum BaseCurve: String, Codable, CaseIterable, Identifiable {
-    case filmic, agx
+    case filmic, slide, agx
     var id: String { rawValue }
-    var title: String { self == .filmic ? "Standard" : "AgX" }
+    var title: String {
+        switch self {
+        case .filmic: "Standard"
+        case .slide: "Slide"
+        case .agx: "AgX"
+        }
+    }
 
     init(from decoder: Decoder) throws {   // unknown values (newer files) fall back to the default
         self = BaseCurve(rawValue: (try? decoder.singleValueContainer().decode(String.self)) ?? "") ?? .filmic

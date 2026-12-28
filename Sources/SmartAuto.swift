@@ -2,7 +2,7 @@ import Accelerate
 import CoreImage
 
 /// One-press starting point for a digital photo: finds Exposure, Highlights, Shadows and the
-/// master black level. All four are ordinary sliders, so everything stays adjustable.
+/// master black and white levels. All are ordinary sliders, so everything stays adjustable.
 ///
 /// It renders a small copy of the photo through the real tone stage and looks at the finished
 /// picture, so the photo's own white balance, contrast, base curve, levels and curves count.
@@ -24,9 +24,14 @@ enum SmartAuto {
     private static let black: Float = 0.07
     private static let maxBlack: Float = 0.05
 
+    /// Then the white level comes down until the brightest tones reach this, so soft scenes don't
+    /// stay greyish. Not below `minWhite`: fog and dusk shouldn't turn glaring.
+    private static let white: Float = 0.96
+    private static let minWhite: Float = 0.86
+
     private static let edge: CGFloat = 300
 
-    /// `linear`: the framed (cropped) linear decode of a positive. Returns `recipe` with the four
+    /// `linear`: the framed (cropped) linear decode of a positive. Returns `recipe` with the 
     /// sliders set; nil if the picture can't be measured. The result doesn't depend on where those
     /// sliders stood before. Layers and spots are not looked at.
     static func adjusted(_ recipe: EditRecipe, linear: CIImage) -> EditRecipe? {
@@ -36,6 +41,7 @@ enum SmartAuto {
         r.tone.highlights = 0
         r.tone.shadows = 0
         r.tone.levels.master.black = 0
+        r.tone.levels.master.white = 1
         r.shadowStyle = .smart
 
         guard let start = probe.measure(r)?.mean else { return nil }
@@ -64,12 +70,35 @@ enum SmartAuto {
         if let deepest = probe.measure(r)?.percentile(0.005) {
             r.tone.levels.master.black = min(max((deepest - black) / (1 - black), 0), maxBlack)
         }
+        if let before = probe.measure(r, peak: true) {
+            let b = r.tone.levels.master.black
+            // Judged on the strongest channel too: an orange sky is far from white, but its red is
+            // almost full, and stretching it much further would only bleach the colour.
+            let top = max(before.percentile(0.999) / white, before.peak / 1.04)
+            let w = min(max(b + top * (1 - b), minWhite), 1)
+            if w < 0.995 {
+                r.tone.levels.master.white = w
+                // That alone would brighten everything: Exposure takes back half of it, so most of
+                // what remains is more range. Shadows make up for what the dark parts lost.
+                let goal = ((probe.measure(r)?.mean ?? before.mean) + before.mean) / 2
+                let highest = r.tone.exposureEV, lift = r.tone.shadows
+                for _ in 0..<2 {
+                    r.tone.exposureEV = smallest(highest - 2 * maxExposure, highest) { v in
+                        probe.measure(r) { $0.exposureEV = v }.map { $0.mean - goal }
+                    }
+                    r.tone.shadows = smallest(lift, maxShadows) { v in
+                        probe.measure(r) { $0.shadows = v }.map { $0.percentile(0.1) - min(darkest, before.percentile(0.1)) }
+                    }
+                }
+            }
+        }
         // Whole slider steps, so the numbers read cleanly.
         func rounded(_ v: Float) -> Float { (v * 100).rounded() / 100 + 0 }        // + 0: no "−0"
         r.tone.exposureEV = rounded(r.tone.exposureEV)
         r.tone.highlights = rounded(r.tone.highlights)
         r.tone.shadows = rounded(r.tone.shadows)
         r.tone.levels.master.black = rounded(r.tone.levels.master.black)
+        r.tone.levels.master.white = rounded(r.tone.levels.master.white)
         return r
     }
 
@@ -101,6 +130,8 @@ enum SmartAuto {
 
     struct Brightness {
         let mean: Float
+        /// The strongest channel's brightness, 99.9th percentile (1 unless asked for).
+        let peak: Float
         /// Slightly blurred brightness of all pixels, ascending.
         let sorted: [Float]
 
@@ -135,7 +166,8 @@ enum SmartAuto {
             height = cg.height
         }
 
-        func measure(_ recipe: EditRecipe, _ change: (inout Tone) -> Void = { _ in }) -> Brightness? {
+        func measure(_ recipe: EditRecipe, peak: Bool = false,
+                     _ change: (inout Tone) -> Void = { _ in }) -> Brightness? {
             var tone = recipe.tone
             change(&tone)
             // The copy is too small to show noise, so it is its own clean version (smart Shadows).
@@ -156,6 +188,11 @@ enum SmartAuto {
                 cblas_scopy(Int32(n), p.baseAddress! + 3, 4, &alpha, 1)
             }
             guard vDSP.sum(y).isFinite else { return nil }
+            var top: Float = 1
+            if peak {
+                let strongest = (0..<n).map { powf(min(max(px[$0 * 4], px[$0 * 4 + 1], px[$0 * 4 + 2], 0), 1), 1 / 2.2) }
+                top = blurred(strongest).sorted()[Int(0.999 * Float(n))]
+            }
             y = vForce.pow(bases: vDSP.clip(y, to: 0...1), exponents: [Float](repeating: 1 / 2.2, count: n))
             var soft = blurred(y)
             if vDSP.minimum(alpha) < 0.99 {             // empty corners of a straightened photo
@@ -165,7 +202,7 @@ enum SmartAuto {
             }
             guard !y.isEmpty else { return nil }
             vDSP.sort(&soft, sortOrder: .ascending)
-            return Brightness(mean: vDSP.mean(y), sorted: soft)
+            return Brightness(mean: vDSP.mean(y), peak: top, sorted: soft)
         }
 
         /// Gaussian, σ = 1.5 px: single bright or dark pixels don't decide.

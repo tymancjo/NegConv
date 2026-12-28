@@ -102,6 +102,7 @@ struct AdjustLayer: Codable, Equatable, Identifiable {
     var highlights: Float = 0
     var shadows: Float = 0
     var contrast: Float = 0
+    var clarity: Float = 0
     var curves = Curves()
 
     /// log2 per-channel gain (same maths as the global exposure/WB).
@@ -114,7 +115,7 @@ struct AdjustLayer: Codable, Equatable, Identifiable {
     var isActive: Bool { enabled && opacity > 0 && !adjustmentsAreDefault }
 
     var adjustmentsAreDefault: Bool {
-        !hasGain && !hasTone && saturation == 0 && curves.isIdentity
+        !hasGain && !hasTone && clarity == 0 && saturation == 0 && curves.isIdentity
     }
 }
 
@@ -171,6 +172,7 @@ extension AdjustLayer {
                   highlights: (try? c.decodeIfPresent(Float.self, forKey: .highlights)) ?? d.highlights,
                   shadows: (try? c.decodeIfPresent(Float.self, forKey: .shadows)) ?? d.shadows,
                   contrast: (try? c.decodeIfPresent(Float.self, forKey: .contrast)) ?? d.contrast,
+                  clarity: (try? c.decodeIfPresent(Float.self, forKey: .clarity)) ?? d.clarity,
                   curves: (try? c.decodeIfPresent(Curves.self, forKey: .curves)) ?? d.curves)
     }
 
@@ -261,7 +263,7 @@ extension Pipeline {
 
     /// What brightness and colour ranges are measured on, from the framed decode: the picture before
     /// tone and layers. General exposure, white balance and base curve count, so the brightness scale is
-    /// the visible one; Contrast, Highlights, Shadows and everything in layers don't.
+    /// the visible one; Contrast, Clarity, Highlights, Shadows and everything in layers don't.
     /// Channels: lightness (0…1), then the colour vector, each + 0.5 (`MaskSample` decodes them).
     static func maskSource(_ framed: CIImage, _ r: EditRecipe, _ space: LayerSpace) -> CIImage? {
         let e = framed.extent, p = r.paper, g = r.tone.gain, cdl = p.look.cdl
@@ -317,6 +319,18 @@ extension Pipeline {
             out = Kernels.localAdd.apply(extent: extent, arguments: [
                 out ?? CIImage(color: .black).cropped(to: extent), m,
                 CIVector(x: CGFloat(l.highlights), y: CGFloat(l.shadows), z: CGFloat(l.contrast))
+            ]) ?? out
+        }
+        return out
+    }
+
+    /// Sum of the layers' Clarity (R), each through its mask. nil when no layer uses it.
+    static func localClarity(_ masks: [(AdjustLayer, CIImage)], extent: CGRect) -> CIImage? {
+        var out: CIImage?
+        for (l, m) in masks where l.clarity != 0 {
+            out = Kernels.localAdd.apply(extent: extent, arguments: [
+                out ?? CIImage(color: .black).cropped(to: extent), m,
+                CIVector(x: CGFloat(l.clarity), y: 0, z: 0)
             ]) ?? out
         }
         return out
