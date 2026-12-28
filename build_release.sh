@@ -18,7 +18,13 @@ BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP/Contents/Info.p
 mkdir -p dist
 ZIP="dist/NegConv-$VER-$BUILD.zip"
 rm -f "$ZIP"
-ditto -c -k --keepParent "$APP" "$ZIP"
+# The license texts go next to the app (they are also inside it, in Contents/Resources).
+STAGE="build/stage"
+mkdir -p "$STAGE"
+ditto "$APP" "$STAGE/NegConv.app"
+cp LICENSE "$STAGE/LICENSE.txt"
+cp THIRD_PARTY_NOTICES.md "$STAGE/"
+ditto -c -k "$STAGE" "$ZIP"
 
 echo "Built: $ZIP ($(du -h "$ZIP" | cut -f1))"
 lipo -archs "$APP/Contents/MacOS/NegConv" | sed 's/^/Architectures: /'

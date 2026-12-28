@@ -4,20 +4,40 @@ import SwiftUI
 // MARK: - About
 
 /// Standard macOS About panel (name, icon, version and build come from the bundle) with the
-/// author line as credits.
+/// author, license and third-party credits. The full texts (LICENSE, THIRD_PARTY_NOTICES.md)
+/// are also copied into the app's Resources.
 enum AboutPanel {
-    static let credits = "vibecoded by TymancjO"
+    private static let repo = "https://github.com/tymancjo/NegConv"
+    static let copyright = "Copyright © 2026 TymancjO"
+    static let credits = """
+        vibecoded by TymancjO
+
+        Free software under the [GNU GPL, version 3 or later](\(repo)/blob/main/LICENSE). \
+        You may use, change and share it under its terms. It comes with ABSOLUTELY NO WARRANTY.
+
+        [Source code](\(repo))
+
+        AgX tone curve based on the MIT-licensed implementation © 2024 Missing Deadlines \
+        (Benjamin Wrensch), derived from AgX by Troy Sobotka. \
+        [Third-party notices](\(repo)/blob/main/THIRD_PARTY_NOTICES.md)
+        """
 
     @MainActor
     static func show() {
         let style = NSMutableParagraphStyle()
         style.alignment = .center
-        let text = NSAttributedString(string: credits, attributes: [
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        let parsed = (try? AttributedString(markdown: credits, options: options)) ?? AttributedString(credits)
+        let text = NSMutableAttributedString(parsed)
+        text.addAttributes([
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
             .foregroundColor: NSColor.secondaryLabelColor,
             .paragraphStyle: style
+        ], range: NSRange(location: 0, length: text.length))
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: text,
+            NSApplication.AboutPanelOptionKey(rawValue: "Copyright"): copyright
         ])
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: text])
         NSApp.activate()
     }
 }
