@@ -166,7 +166,7 @@ Follows the order you work in, which mostly follows the pipeline: geometry befor
 - RawTherapee Film Negative tool
 - Negative Lab Pro (quality benchmark)
 - OkLab (Björn Ottosson, 2020) — perceptual space for saturation/vibrance
-- Note: darktable/RawTherapee are GPL — use for ideas, not code, if the app stays closed.
+- Note: NegConv is GPL-3.0-or-later. Any third-party code taken in must have a compatible license and be listed in `THIRD_PARTY_NOTICES.md`.
 
 ## Shooting tips (affect results most)
 - Always include unexposed film rebate in frame.

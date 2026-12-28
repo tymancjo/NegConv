@@ -68,6 +68,7 @@ static inline float toneEV(float3 lin) {
 }
 
 /// AgX (Troy Sobotka; constants of the widely used Blender-matching "minimal" version).
+/// Based on Benjamin Wrensch's MIT-licensed implementation; see THIRD_PARTY_NOTICES.md.
 ///   1. inset: pull the Rec.709 primaries toward each other (with a slight rotation), so bright
 ///      saturated colours reach the shoulder in all three channels together → smooth path to white
 ///      instead of hue skews (blue → cyan, orange → yellow) and hard per-channel clipping;

@@ -785,6 +785,7 @@ enum AgXLook: String, Codable, CaseIterable, Identifiable {
 /// AgX constants (Troy Sobotka's AgX as used by Blender; the widely used "minimal" fit with a
 /// 6th-order polynomial sigmoid). Input is linear Rec.709 / sRGB primaries, our working space.
 /// Must match `agxTone` in NegKernels.metal.
+/// Based on Benjamin Wrensch's MIT-licensed implementation; see THIRD_PARTY_NOTICES.md.
 enum AgX {
     /// log2 range: mid-grey 0.18 −10 EV … +6.5 EV.
     static let minEV: Float = -12.47393

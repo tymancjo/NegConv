@@ -158,3 +158,14 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | `MetadataRewriter.swift` | Lossless metadata replacement (`CGImageDestinationCopyImageSource`) + read-back verification |
 | `HelpView.swift` | Help window (⌘?, user-facing copy of this README — keep in sync), About panel credits |
 | `KeyMonitor.swift` | Loupe keys, zoom/pan gestures, tool keys, `\` before, J clipping, R / ⇧R reference |
+
+## License
+Copyright (C) 2026 TymancjO
+
+NegConv is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [`LICENSE`](LICENSE).
+
+In short: use it, change it and share it freely, but if you distribute the app or a modified version, you must pass on the source code under the same license.
+
+NegConv is distributed in the hope that it will be useful, but **WITHOUT ANY WARRANTY**; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. To the extent the law allows, the author is not liable for any damages arising from its use, including lost or damaged photos (sections 15–17 of the license).
+
+The AgX tone curve is based on MIT-licensed work; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
