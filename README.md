@@ -6,6 +6,8 @@ Native macOS app for converting camera-scanned colour negatives (Nikon NEF, Cano
 >
 > NegConv was vibe-coded together with Claude (Anthropic's AI) and was built for my own film-scanning workflow. You're very welcome to use it, fork it or borrow ideas from it, but please keep in mind that I'm an electrical engineer, not a professional software developer :) It works well for me, but it comes with no warranty. Keep backups of your RAW files and expect the occasional rough edge.
 
+**Video:** [NegConv on YouTube](https://youtu.be/_dNfgRTRb_s)
+
 ![App Window](readmepic/app_window.png)
 
 ## Install
