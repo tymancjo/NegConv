@@ -124,7 +124,7 @@ extension AppModel {
     /// Does `FrameBadges` show anything for this frame?
     func hasBadges(_ url: URL) -> Bool {
         let name = url.lastPathComponent
-        return Panorama.isPanorama(url) || isPicked(url) || isExcluded(url) || rollAnalysis?.exposure(of: name) != nil
+        return Panorama.isPanorama(url) || panoramasByFrame[name] != nil || isPicked(url) || isExcluded(url) || rollAnalysis?.exposure(of: name) != nil
             || referenceName == name || rollBase?.frame == name || isEdited(url)
     }
 

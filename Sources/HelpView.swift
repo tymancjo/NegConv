@@ -285,6 +285,10 @@ enum HelpContent {
         HelpStep(title: "Export", body: [
             "**⌘E** exports the frame, **⇧⌘E** the roll, **⌥⇧⌘E** only the picks (**P** flags a frame; **Picks Only** under the list hides the rest). The first export of a roll asks for a folder (a subfolder named after the roll is created inside) and later exports of that roll go there; **Change Folder…** picks another. Format, size, presets and destination: **⌥⌘E**; switch presets in the Export menu."
         ]),
+        HelpStep(title: "Clean up the roll", body: [
+            "When you are done, **File → Clean Up Roll…** moves the frames you didn't pick out of the roll folder, together with their edit files: into a `_rejected` subfolder to check and delete in Finder, or to the Trash. The window shows what goes, what stays and how much space it frees; **P** rescues a frame. Unpicked panoramas and edited but unpicked frames come first.",
+            "The RAW frames of a picked panorama stay without being picked (orange panorama icon). An unpicked panorama goes with its frames, except those you picked or another picked panorama uses. The command is off while nothing is picked."
+        ]),
         HelpStep(title: "Digital photos (Positive mode)", body: [
             "For ordinary digital RAWs: pick **Positive** at the top of the inspector, or **Roll ▸ Set Whole Roll to Positive**. No film base, no inversion.",
             "New and unedited photos use the **Rec. 2020** colour space (Base Curve section): Highlights at −100 brings everything the sensor recorded back below white, at any exposure, and colours are fitted softly into the export's colour space. Photos edited before 1.5 stay on **sRGB (old)** and keep their look; switch them there, or **Use for Whole Roll**.",
@@ -338,6 +342,7 @@ enum HelpContent {
         "`<name>.NEF.negconv.json` (or `.CR3`, `.RAF`, …) — the frame's recipe (incl. per-frame shooting data) plus the roll decode settings. Autosaved.",
         "## In the roll folder",
         "`NegConv Roll.json` — roll decode settings (authoritative), roll film base (frame, area, RGB), excluded frames, picks, reference frame, roll info (shooting data) and the roll analysis (roll density points, each frame's own points + per-frame fingerprints for the “out of date” check).",
+        "`_rejected/` — frames moved out by Clean Up Roll, each with its edit file (`_rejected 2` if the names are already there). To bring one back, move both files up into the roll folder and open the roll again.",
         "`NegConv Import.json` — written by Import Rolls: which card file became which frame (original name, capture time, size, SHA-256); used to recognise files already imported.",
         "## In a folder of retagged exports",
         "`NegConv Retag.json` — roll info and per-frame overrides of the Retag window.",

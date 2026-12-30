@@ -63,6 +63,16 @@ final class AppModel {
     /// Frames (file names) flagged as picks (P). In the roll file, not the recipe: a pick is not an
     /// edit, so it isn't copied, pasted, reset or undone with one.
     private(set) var rollPicked: Set<String> = [] { didSet { if oldValue != rollPicked { saveRoll() } } }
+    /// Panoramas of the roll with the names of their RAW frames (none if the file can't be read).
+    private(set) var panoramaFrames: [URL: [String]] = [:] {
+        didSet {
+            var users: [String: [URL]] = [:]
+            for (pano, names) in panoramaFrames { for n in names { users[n, default: []].append(pano) } }
+            panoramasByFrame = users
+        }
+    }
+    /// The same the other way round: RAW file name → panoramas made from it.
+    private(set) var panoramasByFrame: [String: [URL]] = [:]
     /// Show only the picks in the list and the grid.
     var picksOnly = false
     private(set) var rollAnalysis: RollAnalysis? { didSet { if oldValue != rollAnalysis { saveRoll(); scheduleThumbnails(Set(files)) } } }
@@ -182,6 +192,11 @@ final class AppModel {
     }
     var isExportSettingsShown = false
     var isPanoramaSheetShown = false
+    var isCleanUpSheetShown = false
+    /// Clean Up Roll sheet: files are being moved, the tile P acts on, and the tiles in order.
+    var isCleaningUp = false
+    var cleanUpSelection: URL?
+    @ObservationIgnored var cleanUpOrder: [URL] = []
 
     private(set) var isExporting = false
     private(set) var exportStatus: String?
@@ -1321,6 +1336,8 @@ final class AppModel {
         // Typing in a text field (shooting data, slider values): never steal its keys.
         if isKey, NSApp.keyWindow?.firstResponder is NSText { return false }
 
+        if isCleanUpSheetShown { return isKey && handleCleanUpKey(event) }
+
         // G / E switch grid and loupe; in the grid only its own keys apply.
         if isKey, handleGridKey(event) { return true }
         if isKey, handlePickKey(event) { return true }
@@ -2204,6 +2221,8 @@ final class AppModel {
             .filter { RawDecoder.supportedExtensions.contains($0.pathExtension.lowercased()) || Panorama.isPanorama($0) }
             .sorted(by: Self.rollOrder)
 
+        panoramaFrames = Self.panoramaFrames(in: files)
+
         // Load sidecars without immediately re-writing them.
         suppressSave = true
         var loaded: [URL: EditRecipe] = [:]
@@ -2321,6 +2340,7 @@ extension AppModel {
         r.layers = []
         r.geometry = Geometry(crop: built.crop)
         files = (files + [url]).sorted(by: Self.rollOrder)
+        panoramaFrames[url] = built.panorama.frames.map(\.name)
         recipes[url] = r
         tool = .none
         picksOnly = false
@@ -2339,15 +2359,37 @@ extension AppModel {
             return
         }
         try? FileManager.default.trashItem(at: Sidecar.url(for: url), resultingItemURL: nil)
-        if selection == url {
-            let i = files.firstIndex(of: url) ?? 0
-            tool = .none
-            selection = i + 1 < files.count ? files[i + 1] : (i > 0 ? files[i - 1] : nil)
-        }
-        files.removeAll { $0 == url }
-        recipes[url] = nil
+        removeFromRoll([url])
         if isPicked(url) { togglePicked(url) }
-        if referenceName == url.lastPathComponent { clearReference() }
+    }
+
+    /// Forget frames whose files were moved out of the folder. The roll file keeps their "excluded
+    /// from analysis" marks, in case they are put back.
+    func removeFromRoll(_ gone: Set<URL>) {
+        guard !gone.isEmpty else { return }
+        if let s = selection, gone.contains(s) {
+            let i = files.firstIndex(of: s) ?? 0
+            tool = .none
+            selection = files[i...].first { !gone.contains($0) } ?? files[..<i].last { !gone.contains($0) }
+        }
+        files.removeAll { gone.contains($0) }
+        recipes = recipes.filter { !gone.contains($0.key) }
+        panoramaFrames = panoramaFrames.filter { !gone.contains($0.key) }
+        let names = Set(gone.map(\.lastPathComponent))
+        if let r = referenceName, names.contains(r) { clearReference() }
+        // The roll's points stay as measured. Only the frames' own entries go, or the analysis would
+        // read "out of date" and re-analysing would change the look of the frames that stay.
+        if var a = rollAnalysis, a.frames.keys.contains(where: names.contains) {
+            a.frames = a.frames.filter { !names.contains($0.key) }
+            a.framePoints = a.framePoints?.filter { !names.contains($0.key) }
+            rollAnalysis = a
+        }
+    }
+
+    nonisolated static func panoramaFrames(in files: [URL]) -> [URL: [String]] {
+        Dictionary(uniqueKeysWithValues: files.filter(Panorama.isPanorama).map { url in
+            (url, (try? Panorama.load(url))?.frames.map(\.name) ?? [])
+        })
     }
 }
 

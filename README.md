@@ -37,7 +37,7 @@ Already configured in the project: Swift 5 mode, default actor isolation `noniso
 ```bash
 ./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon only since 1.6)
 ```
-Current version: **1.7** (build 25). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
+Current version: **1.8** (build 26). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
 
 ## Workflow (per roll)
 The inspector runs top → bottom in this order.
@@ -63,6 +63,7 @@ The inspector runs top → bottom in this order.
     Per frame (Shooting Data section, near the bottom): date & time, aperture, shutter (`1/125`, `2s`), lens, focal length, caption — empty fields use the roll info.
 11. **⇧⌘C** copy settings → next frame **⇧⌘V** (choose what to paste, or Paste to All Frames). **⇧⌘S** saves the settings as a named **development preset** (e.g. per film stock) with the same group checkboxes; **Edit → Apply Preset** / **Apply Preset to Whole Roll**. Presets are JSON files (Edit → Show Presets Folder), renamed or deleted in Finder.
 12. **⌘E** export frame / **⇧⌘E** export roll / **⌥⇧⌘E** export picks (**P** flags a frame, **Picks Only** under the list hides the rest). The first export of a roll asks for a folder (a subfolder named after the roll is created inside, optional) and later exports of that roll go there; **Change Folder…** on the status bar picks another. Or set "Next to the RAW files" (`NegConv Export/`) in **⌥⌘E**. **Export presets** (Master TIFF 16-bit, Web JPEG 2048, your own) switch format/quality/size in one click from the Export menu.
+13. **File → Clean Up Roll…** (since 1.8, when you are done): moves the frames you didn't pick out of the roll folder with their edit files, into a `_rejected` subfolder (check it in Finder, then delete it) or to the Trash. The window shows what goes and stays and the space it frees; **P** rescues a frame. The RAW frames of a picked panorama stay without being picked; an unpicked panorama goes with its frames.
 
 ## Digital photos (Positive mode)
 NegConv can also edit ordinary digital RAW photos, not only film scans. Open the folder, then pick **Positive** at the top of the inspector (or **Roll ▸ Set Whole Roll to Positive** for the whole folder). For a positive frame:
@@ -125,6 +126,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 - `<name>.NEF.negconv.json` (or `.CR3`, `.RAF`, …) — per-frame recipe (incl. per-frame shooting data) + roll decode settings (autosaved).
 - `<first>-<last>.negpano` — a panorama: which RAW frames, how they fit (homography + exposure match), canvas size. No pixels; the RAW files have to stay next to it. Its edits are in `<name>.negpano.negconv.json`.
 - `NegConv Roll.json` — roll decode settings (authoritative), roll base (frame, area, RGB), excluded frames, picks, reference frame, roll info (shooting data), roll analysis (pooled points + per-frame fingerprints for the "out of date" check).
+- `_rejected/` — frames moved out by Clean Up Roll, each with its edit file (`_rejected 2` if the names are already there).
 - `NegConv Retag.json` (in a folder of exports) — roll info and per-frame overrides of the Retag window.
 - Thumbnails of edited frames are cached in `~/Library/Containers/<app>/Data/Library/Caches/…/Thumbnails/` (safe to delete).
 - `<export folder>/<roll>/<name>.tif|jpg` (or `NegConv Export/` next to the RAWs) — exports. TIFF: 16-bit RGB, Adobe RGB (1998), uncompressed. JPEG: 8-bit sRGB. Both carry the analog shooting data: Make/Model/Lens/ISO (EI)/f/shutter/date taken, description + IPTC caption (caption — film — development — notes), IPTC keywords (film stock + yours), location, artist, copyright, local time-zone offsets; the scan only as Software, DateTimeDigitized and "Scan of <NEF>" in the user comment.
@@ -136,6 +138,8 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | `Panorama.swift` | `.negpano` model, building (spanning tree of matched pairs, reference frame, largest full crop), two-band seam blending on the GPU (`negPanoWarp`, `negPanoDetail`, `negPanoTones`, `negPanoMerge`) |
 | `PanoramaAligner.swift` | Pair matching: coarse correlation → sub-pixel patch matching → RANSAC homography; exposure offset from the overlap |
 | `PanoramaSheet.swift` | Choose-frames window |
+| `CleanUp.swift` | Clean Up Roll: what stays and goes (`CleanUpPlan`), moving files with their edit files (`CleanUpMover`) |
+| `CleanUpSheet.swift` | Clean Up Roll window |
 | `Pipeline.swift` | Pure image pipeline: spots (discs + brush strokes) → orient → straighten → crop → invert → tone (gain, paper, levels) → curves → colour mixer → presence → sharpen; `Polyline` helpers; fit layout; kernel loading |
 | `NegKernels.metal` | `negInvert`, `negTone`, `negCurves` (LUT sampler), `negColorMix`, `negPresence` (OkLab), `negSharpLuma` + `negSharpen` (luminance unsharp mask), `negClip` (clipping overlay) (all premultiplied-alpha safe) |
 | `Curves.swift` | Curves model (tolerant decoding), monotone cubic spline, 1024-entry LUT baking + cache |

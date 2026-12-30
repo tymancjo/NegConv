@@ -153,7 +153,7 @@ struct PicksOnlyToggle: View {
     }
 }
 
-/// Status icons of a frame: picked, excluded, dense/thin, reference, roll-base frame, edited.
+/// Status icons of a frame: panorama, part of a panorama, picked, excluded, dense/thin, reference, roll-base frame, edited.
 struct FrameBadges: View {
     @Environment(AppModel.self) private var model
     let url: URL
@@ -161,10 +161,18 @@ struct FrameBadges: View {
     var body: some View {
         HStack(spacing: 4) {
             if Panorama.isPanorama(url) {
-                Image(systemName: "pano")
+                Image(systemName: "pano.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .help("Panorama")
+            }
+            if let panoramas = model.panoramasByFrame[url.lastPathComponent] {
+                let picked = panoramas.contains(where: model.isPicked)
+                Image(systemName: "pano")
+                    .font(.caption)
+                    .foregroundStyle(picked ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .help(picked ? "Used in a picked panorama: Clean Up Roll keeps it"
+                                 : "Used in a panorama that isn't picked")
             }
             if model.isPicked(url) {
                 Image(systemName: "flag.fill")

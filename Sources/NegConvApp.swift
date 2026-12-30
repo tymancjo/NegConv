@@ -50,6 +50,9 @@ struct NegConvApp: App {
                 Button("Show Exports in Finder") { model.revealExports() }
                     .disabled(model.lastExportFolder == nil)
                 Divider()
+                Button("Clean Up Roll…") { model.showCleanUpSheet() }
+                    .disabled(!model.canCleanUp)
+                Divider()
                 ImportMenuButton()
                 RetagMenuButton()
             }

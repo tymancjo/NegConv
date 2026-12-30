@@ -154,6 +154,9 @@ struct ContentView: View {
         .sheet(isPresented: $model.isPanoramaSheetShown) {
             PanoramaSheet()
         }
+        .sheet(isPresented: $model.isCleanUpSheetShown) {
+            CleanUpSheet()
+        }
         .sheet(isPresented: $model.isSavePresetSheetShown) {
             SavePresetSheet()
         }
