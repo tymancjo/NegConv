@@ -288,11 +288,16 @@ enum HelpContent {
             "**Reset Frame** (top of the inspector, **⇧⌘⌫**, or right-click a frame) clears every adjustment: crop, spots, layers and the frame's own base sample too. The Negative/Positive mode, shooting data and roll settings stay. **⌘Z** brings the edits back until you quit."
         ]),
         HelpStep(title: "Export", body: [
-            "**⌘E** exports the frame, **⇧⌘E** the roll, **⌥⇧⌘E** only the picks (**P** flags a frame; **Picks Only** under the list hides the rest). The first export of a roll asks for a folder (a subfolder named after the roll is created inside) and later exports of that roll go there; **Change Folder…** picks another. Format, size, presets and destination: **⌥⌘E**; switch presets in the Export menu."
+            "**⌘E** exports the frame, **⇧⌘E** the roll, **⌥⇧⌘E** only the picks (**P** flags a frame; **Picks Only** under the list hides the rest). The first export of a roll asks for a folder (a subfolder named after the roll is created inside) and later exports of that roll go there; **Change Folder…** picks another. Format, size, presets and destination: **⌥⌘E**; switch presets in the Export menu.",
+            "If files with the same names are already there, NegConv asks once for the whole export: **Keep Both** saves the new ones under another name (`_BW` for black & white, otherwise `-2`, `-3`…), **Replace** overwrites the old ones."
+        ]),
+        HelpStep(title: "Versions of a photo", body: [
+            "**⌘D** (or right-click → **New Version**) makes another version of a photo or panorama, for example one in colour and one in black and white. It starts with the current edits, appears right after the original as `… v2`, and has its own edits, pick and export (`… v2.jpg`).",
+            "The RAW file is not duplicated: a version is a small file that needs its RAW file in the same folder. Right-click → **Move Version to Trash** removes one; the RAW file and the other versions stay."
         ]),
         HelpStep(title: "Clean up the roll", body: [
             "When you are done, **File → Clean Up Roll…** moves the frames you didn't pick out of the roll folder, together with their edit files: into a `_rejected` subfolder to check and delete in Finder, or to the Trash. The window shows what goes, what stays and how much space it frees; **P** rescues a frame. Unpicked panoramas and edited but unpicked frames come first.",
-            "The RAW frames of a picked panorama stay without being picked (orange panorama icon). An unpicked panorama goes with its frames, except those you picked or another picked panorama uses. The command is off while nothing is picked."
+            "The RAW frames of a picked panorama stay without being picked (orange panorama icon). An unpicked panorama goes with its frames, except those you picked or another picked panorama uses. If one version of a photo stays, its RAW file and its other versions stay too. The command is off while nothing is picked."
         ]),
         HelpStep(title: "Digital photos (Positive mode)", body: [
             "For ordinary digital RAWs: pick **Positive** at the top of the inspector, or **Roll ▸ Set Whole Roll to Positive**. No film base, no inversion.",
@@ -335,6 +340,7 @@ enum HelpContent {
         ("⇧⌘⌫", "Reset frame: clear all adjustments (⌘Z undoes it)"),
         ("⌘E  ⇧⌘E  ⌥⇧⌘E", "Export frame / roll / picks"),
         ("⌥⌘E", "Export settings"),
+        ("⌘D", "New version of the photo"),
         ("⇧⌘P", "New panorama from overlapping frames"),
         ("⌘I", "Roll Info (shooting data for the whole roll)"),
         ("⇧⌘I", "Import rolls from a card"),

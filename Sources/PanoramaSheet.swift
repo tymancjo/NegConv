@@ -33,7 +33,7 @@ struct PanoramaSheet: View {
                 }
                 .task {
                     guard chosen.isEmpty, let s = model.selection else { return }
-                    let start = Panorama.isPanorama(s) ? frames.first : s
+                    let start = Panorama.isPanorama(s) ? frames.first : (try? FrameVersion.raw(s)) ?? s
                     guard let start else { return }
                     proxy.scrollTo(start, anchor: .center)
                     let all = frames
@@ -85,7 +85,7 @@ struct PanoramaSheet: View {
         .onDisappear { work?.cancel() }
     }
 
-    private var frames: [URL] { model.files.filter { !Panorama.isPanorama($0) } }
+    private var frames: [URL] { model.files.filter { !Panorama.isPanorama($0) && !FrameVersion.isRawVersion($0) } }
 
     private var isBusy: Bool {
         switch status {

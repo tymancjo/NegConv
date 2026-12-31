@@ -8,6 +8,9 @@ struct CleanUpPlan: Equatable {
         case picked
         /// A RAW frame that isn't picked itself but belongs to this picked panorama.
         case panorama(URL)
+        /// Not picked itself, but another version of a photo that stays. It takes no space, and a
+        /// version can't be shown without its RAW file.
+        case version
     }
 
     private(set) var stays: [URL: Keep] = [:]
@@ -20,8 +23,8 @@ struct CleanUpPlan: Equatable {
     private(set) var missing: [String] = []
 
     /// `panoramas`: every panorama of the roll with the names of its RAW frames, empty if its file
-    /// can't be read.
-    init(files: [URL], picked: Set<String>, panoramas: [URL: [String]]) {
+    /// can't be read. `originals`: every version with the name of the photo it is a version of.
+    init(files: [URL], picked: Set<String>, panoramas: [URL: [String]], originals: [URL: String] = [:]) {
         var used: [String: URL] = [:]
         for pano in files where picked.contains(pano.lastPathComponent) {
             guard let frames = panoramas[pano] else { continue }
@@ -36,9 +39,13 @@ struct CleanUpPlan: Equatable {
                 stays[url] = .picked
             } else if let pano = used[name] {
                 stays[url] = .panorama(pano)
-            } else {
-                goes.append(url)
             }
+        }
+        // All versions of a photo stay or go together.
+        func photo(_ url: URL) -> String { originals[url] ?? url.lastPathComponent }
+        let kept = Set(stays.keys.map(photo))
+        for url in files where stays[url] == nil {
+            if kept.contains(photo(url)) { stays[url] = .version } else { goes.append(url) }
         }
     }
 

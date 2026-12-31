@@ -73,6 +73,8 @@ final class AppModel {
     }
     /// The same the other way round: RAW file name → panoramas made from it.
     private(set) var panoramasByFrame: [String: [URL]] = [:]
+    /// Every version (see `FrameVersion`) with the name of the photo it is a version of.
+    private(set) var originals: [URL: String] = [:]
     /// Show only the picks in the list and the grid.
     var picksOnly = false
     private(set) var rollAnalysis: RollAnalysis? { didSet { if oldValue != rollAnalysis { saveRoll(); scheduleThumbnails(Set(files)) } } }
@@ -311,22 +313,36 @@ final class AppModel {
             return
         }
 
-        let jobs: [Exporter.Job] = urls.compactMap { u in
+        let frames: [(url: URL, recipe: EditRecipe)] = urls.compactMap { u in
             guard canExport(u), let r = recipes[u] else { return nil }
-            let name = u.deletingPathExtension().lastPathComponent
+            return (u, r)
+        }
+        let skipped = urls.count - frames.count
+        guard !frames.isEmpty else {
+            exportStatus = "Nothing to export — sample the film base first."
+            return
+        }
+
+        // One question for the whole export, before anything is rendered.
+        let naming = ExportNaming(
+            frames: frames.map {
+                .init(stem: $0.url.deletingPathExtension().lastPathComponent,
+                      isBlackWhite: $0.recipe.isBlackWhite)
+            },
+            fileExtension: exportSettings.format.fileExtension,
+            rollStems: files.map { $0.deletingPathExtension().lastPathComponent },
+            exists: { FileManager.default.fileExists(atPath: outDir.appendingPathComponent($0).path) })
+        guard let names = naming.resolve(folderName: outDir.lastPathComponent) else { return }
+
+        let jobs: [Exporter.Job] = zip(frames, names).map { frame, name in
+            let (u, r) = frame
             return Exporter.Job(source: u, recipe: r, decode: rollDecode.forFrame(r),
                                 rollBase: rollBaseRGB(for: r),
                                 rollAnalysis: rollAnalysis(for: r),
-                                destination: outDir.appendingPathComponent(name)
-                                    .appendingPathExtension(exportSettings.format.fileExtension),
+                                destination: outDir.appendingPathComponent(name),
                                 settings: exportSettings,
                                 rollMeta: rollMeta,
                                 frameIndex: files.firstIndex(of: u) ?? 0)
-        }
-        let skipped = urls.count - jobs.count
-        guard !jobs.isEmpty else {
-            exportStatus = "Nothing to export — sample the film base first."
-            return
         }
 
         isExporting = true
@@ -1804,12 +1820,12 @@ final class AppModel {
     func useBaseForRoll() {
         guard let url = selection, !recipe.inversion.standalone, let rect = recipe.inversion.baseRect,
               let rgb = recipe.inversion.base else { return }
-        rollBase = RollBase(frame: url.lastPathComponent, rect: rect, rgb: rgb, decode: rollDecode)
+        rollBase = RollBase(frame: originals[url] ?? url.lastPathComponent, rect: rect, rgb: rgb, decode: rollDecode)
     }
 
     var isRollBaseFrame: Bool {
         guard let url = selection, let rb = rollBase, !open.inversion.standalone else { return false }
-        return rb.frame == url.lastPathComponent && rb.rect == open.inversion.baseRect
+        return rb.frame == (originals[url] ?? url.lastPathComponent) && rb.rect == open.inversion.baseRect
     }
 
     /// Roll base out of date after a decode change: re-measure it on a small decode of its frame.
@@ -1874,6 +1890,7 @@ final class AppModel {
         for url in files {
             let name = url.lastPathComponent
             guard !rollExcluded.contains(name) else { continue }
+            guard !FrameVersion.isRawVersion(url) else { continue }      // each negative counts once
             if let r = _recipes[url], !r.isPositive, r.inversion.standalone { continue }
             guard let r = _recipes[url], r.geometry.crop != Geometry().crop else { uncropped += 1; continue }
             guard !r.isPositive else { continue }        // digital frames aren't film
@@ -2243,8 +2260,10 @@ final class AppModel {
         let items = (try? FileManager.default.contentsOfDirectory(
             at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         files = items
-            .filter { RawDecoder.supportedExtensions.contains($0.pathExtension.lowercased()) || Panorama.isPanorama($0) }
-            .sorted(by: Self.rollOrder)
+            .filter { RawDecoder.supportedExtensions.contains($0.pathExtension.lowercased()) || Panorama.isPanorama($0)
+                || FrameVersion.isRawVersion($0) }
+        originals = Dictionary(uniqueKeysWithValues: files.compactMap { f in FrameVersion.original(of: f).map { (f, $0) } })
+        files = FrameVersion.sorted(files, originals: originals)
 
         panoramaFrames = Self.panoramaFrames(in: files)
 
@@ -2331,10 +2350,6 @@ final class AppModel {
 // MARK: - Panoramas
 
 extension AppModel {
-    nonisolated static func rollOrder(_ a: URL, _ b: URL) -> Bool {
-        a.lastPathComponent.localizedStandardCompare(b.lastPathComponent) == .orderedAscending
-    }
-
     /// Align `urls`, write the `.negpano` file next to them and open it. It starts with the look
     /// of its reference frame (if that is a positive), cropped to the part without empty corners.
     /// Returns the frames that could only be shifted into place.
@@ -2364,7 +2379,7 @@ extension AppModel {
         r.spots = []            // these are tied to places in the single frame
         r.layers = []
         r.geometry = Geometry(crop: built.crop)
-        files = (files + [url]).sorted(by: Self.rollOrder)
+        files = FrameVersion.sorted(files + [url], originals: originals)
         panoramaFrames[url] = built.panorama.frames.map(\.name)
         recipes[url] = r
         tool = .none
@@ -2373,9 +2388,29 @@ extension AppModel {
         return built.weak
     }
 
-    /// Move a panorama (its file and its edits, never the RAW frames) to the Trash.
-    func trashPanorama(_ url: URL) {
-        guard Panorama.isPanorama(url), files.contains(url) else { return }
+    /// Another version of a photo or panorama (nil = the selected one), to edit differently. It
+    /// starts with the edits of the one it is made from and is opened.
+    func newVersion(of url: URL? = nil) {
+        guard let source = url ?? selection, files.contains(source) else { return }
+        let new: URL
+        do {
+            new = try FrameVersion.create(from: source, original: originals[source])
+        } catch {
+            errorMessage = "Couldn't make a new version of \(source.lastPathComponent): \(error.localizedDescription)"
+            return
+        }
+        originals[new] = originals[source] ?? source.lastPathComponent
+        if let frames = panoramaFrames[source] { panoramaFrames[new] = frames }
+        files = FrameVersion.sorted(files + [new], originals: originals)
+        if let r = recipes[source] { recipes[new] = r }
+        scheduleThumbnails([new])
+        tool = .none
+        selection = new
+    }
+
+    /// Move a panorama or a version (its file and its edits, never a RAW file) to the Trash.
+    func trashVirtual(_ url: URL) {
+        guard Panorama.isPanorama(url) || FrameVersion.isRawVersion(url), files.contains(url) else { return }
         flushSaves()
         do {
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
@@ -2400,6 +2435,7 @@ extension AppModel {
         files.removeAll { gone.contains($0) }
         recipes = recipes.filter { !gone.contains($0.key) }
         panoramaFrames = panoramaFrames.filter { !gone.contains($0.key) }
+        originals = originals.filter { !gone.contains($0.key) }
         let names = Set(gone.map(\.lastPathComponent))
         if let r = referenceName, names.contains(r) { clearReference() }
         // The roll's points stay as measured. Only the frames' own entries go, or the analysis would

@@ -37,7 +37,7 @@ Already configured in the project: Swift 5 mode, default actor isolation `noniso
 ```bash
 ./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon only since 1.6)
 ```
-Current version: **1.9** (build 27). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
+Current version: **1.10** (build 28). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
 
 ## Workflow (per roll)
 The inspector runs top → bottom in this order.
@@ -63,7 +63,7 @@ The inspector runs top → bottom in this order.
 10. Dust: **Q**, click specks; **drag to paint** along hairs/scratches; **⇧-click** draws a straight stroke from the last spot (hold ⌥ for the 100 % loupe, space+drag pans at 1:1).
     Per frame (Shooting Data section, near the bottom): date & time, aperture, shutter (`1/125`, `2s`), lens, focal length, caption — empty fields use the roll info.
 11. **⇧⌘C** copy settings → next frame **⇧⌘V** (choose what to paste, or Paste to All Frames). **⇧⌘S** saves the settings as a named **development preset** (e.g. per film stock) with the same group checkboxes; **Edit → Apply Preset** / **Apply Preset to Whole Roll**. Presets are JSON files (Edit → Show Presets Folder), renamed or deleted in Finder.
-12. **⌘E** export frame / **⇧⌘E** export roll / **⌥⇧⌘E** export picks (**P** flags a frame, **Picks Only** under the list hides the rest). The first export of a roll asks for a folder (a subfolder named after the roll is created inside, optional) and later exports of that roll go there; **Change Folder…** on the status bar picks another. Or set "Next to the RAW files" (`NegConv Export/`) in **⌥⌘E**. **Export presets** (Master TIFF 16-bit, Web JPEG 2048, your own) switch format/quality/size in one click from the Export menu.
+12. **⌘E** export frame / **⇧⌘E** export roll / **⌥⇧⌘E** export picks (**P** flags a frame, **Picks Only** under the list hides the rest). The first export of a roll asks for a folder (a subfolder named after the roll is created inside, optional) and later exports of that roll go there; **Change Folder…** on the status bar picks another. Or set "Next to the RAW files" (`NegConv Export/`) in **⌥⌘E**. **Export presets** (Master TIFF 16-bit, Web JPEG 2048, your own) switch format/quality/size in one click from the Export menu. If files with the same names are already in the folder, NegConv asks once for the whole export: **Keep Both** (new files get `_BW` for black & white, otherwise `-2`, `-3`…), **Replace** or Cancel.
 13. **File → Clean Up Roll…** (since 1.8, when you are done): moves the frames you didn't pick out of the roll folder with their edit files, into a `_rejected` subfolder (check it in Finder, then delete it) or to the Trash. The window shows what goes and stays and the space it frees; **P** rescues a frame. The RAW frames of a picked panorama stay without being picked; an unpicked panorama goes with its frames.
 
 ## Digital photos (Positive mode)
@@ -77,6 +77,7 @@ NegConv can also edit ordinary digital RAW photos, not only film scans. Open the
 - **Remove colour fringes** (since 1.9, Lens section, above Noise Reduction): corrects lateral chromatic aberration. The lens is measured in the photo itself (or in all frames of a panorama together) with a free optical centre, so shift lenses work; red and blue are then moved back onto green in approximate camera RGB, in panoramas before stitching. Measured once per photo and cached. Positive frames only.
 - **Noise Reduction** (above Sharpen): Apple's RAW luminance and colour noise reduction, applied in the decoder. Positive frames only.
 - **Film Grain** (below Sharpen): generated grain measured on Ektar 100 scans, not a texture. **35 mm** or **645** sets its size in the picture, Strength 100 % is the real thing. Strongest in the midtones, gone in black and white. It is sized relative to the whole frame, so it looks the same at any resolution, and is applied before an export is downsized.
+- **Versions**: **⌘D** (or right-click → **New Version**) makes another version of a photo or panorama with edits of its own, e.g. colour and black & white, without duplicating the RAW file. It starts with the current edits and exports as `<name> v2`. Right-click → **Move Version to Trash** removes it.
 - **Panoramas**: select one of the overlapping frames and press **⇧⌘P** (or right-click → **New Panorama…**), check the ticked frames (2 to 9, one camera), **Create Panorama**. It appears in the list as one photo that is stitched from the RAW data in linear light *before* any edit, so it has the same editing range as a single NEF, and exports like one. Made for shift-lens frames (rows, columns, grids); small camera turns work too, wide turns don't (no cylindrical projection).
 - Everything else is the same: crop, layers, levels, curves, colour mixer, presence, sharpening, spots, copy/paste, export. Exports keep the photo's own EXIF (camera, lens, exposure, date, GPS).
 
@@ -126,6 +127,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 
 ## Files
 - `<name>.NEF.negconv.json` (or `.CR3`, `.RAF`, …) — per-frame recipe (incl. per-frame shooting data) + roll decode settings (autosaved).
+- `<name> v2.negcopy` — another version of a RAW file: just the name of the RAW file, which has to stay next to it. Its edits are in `<name> v2.negcopy.negconv.json`. A version of a panorama is a second `.negpano`.
 - `<first>-<last>.negpano` — a panorama: which RAW frames, how they fit (homography + exposure match), canvas size. No pixels; the RAW files have to stay next to it. Its edits are in `<name>.negpano.negconv.json`.
 - `NegConv Roll.json` — roll decode settings (authoritative), roll base (frame, area, RGB), excluded frames, picks, reference frame, roll info (shooting data), roll analysis (pooled points + per-frame fingerprints for the "out of date" check).
 - `_rejected/` — frames moved out by Clean Up Roll, each with its edit file (`_rejected 2` if the names are already there).
@@ -137,6 +139,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | File | Role |
 |---|---|
 | `RawDecoder.swift` | Neutral linear CIRAWFilter decode (preview frozen RGBAh, small decode for analysis, export fresh full-res) |
+| `FrameVersion.swift` | Versions of a photo: `.negcopy` files, numbering, list order |
 | `Panorama.swift` | `.negpano` model, building (spanning tree of matched pairs, reference frame, largest full crop), two-band seam blending on the GPU (`negPanoWarp`, `negPanoDetail`, `negPanoTones`, `negPanoMerge`) |
 | `PanoramaAligner.swift` | Pair matching: coarse correlation → sub-pixel patch matching → RANSAC homography; exposure offset from the overlap |
 | `FringeCorrector.swift` | Colour fringes: patch-wise shift of red and blue against green, robust radial fit with a free centre per frame, correction kernel (`negFringeFix`), cache of measured profiles |
@@ -154,6 +157,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | `EditRecipe.swift` | Recipe model (decode, geometry, inversion incl. point source, tone, paper, presence, sharpen, colour, spots) + tolerant decoding |
 | `AppModel.swift` | App state, tools, loupe/1:1, space-pan, brush painting, autosave, roll base & roll analysis, before/after & clipping, reference frame (render, flash, Match WB), export orchestration |
 | `Exporter.swift`, `ExportSettings.swift` | Full-res render (RGBAf) and TIFF/JPEG writing; resolves roll points at export; export settings, presets and destination |
+| `ExportNaming.swift` | File names of an export: suffixes, and the Keep Both / Replace question |
 | `DevPresets.swift` | Development presets (JSON files in Application Support), Save Preset sheet, shared paste-option toggles |
 | `InspectorTint.swift` | Optional colour-coded inspector section headers |
 | `ShootingData.swift` | `RollMetadata`, `FrameMetadata` (tolerant decoding, shutter parsing), `ExportMetadata` (EXIF/TIFF/IPTC dictionary for exports) |

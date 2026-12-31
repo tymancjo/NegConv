@@ -151,7 +151,7 @@ enum ThumbnailRenderer {
             return (try? RawDecoder.smallLinearImage(url: url, settings: DecodeSettings(asShot: true),
                                                      maxLongEdge: decodeLongEdge)).flatMap(render)
         case .embedded:
-            return imageIOThumbnail(url, fromImage: false)
+            return (try? FrameVersion.raw(url)).flatMap { imageIOThumbnail($0, fromImage: false) }
         case .file:
             return imageIOThumbnail(url, fromImage: true)
         case .positive(let inputs):

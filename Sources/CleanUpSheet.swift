@@ -25,7 +25,7 @@ struct CleanUpSheet: View {
             if let outcome {
                 result(outcome)
             } else {
-                Text("Frames you didn't pick move out of the roll folder together with their edits. Click a frame and press **P** to rescue it. The RAW frames of a picked panorama stay automatically.")
+                Text("Frames you didn't pick move out of the roll folder together with their edits. Click a frame and press **P** to rescue it. The RAW frames of a picked panorama and the other versions of a picked photo stay automatically.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -260,6 +260,7 @@ private struct CleanUpTile: View {
         switch keep {
         case nil: "Goes"
         case .picked: "Stays: picked"
+        case .version: "Stays: another version of it stays"
         case .panorama(let pano): "Stays: used in \(pano.deletingPathExtension().lastPathComponent)"
         }
     }

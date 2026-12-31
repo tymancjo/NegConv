@@ -39,6 +39,8 @@ struct Panorama: Codable, Equatable {
     var originY: Int
     var width: Int
     var height: Int
+    /// File name of the panorama this one is another version of (see `FrameVersion`).
+    var versionOf: String?
 
     var size: CGSize { CGSize(width: width, height: height) }
 
@@ -64,9 +66,9 @@ struct Panorama: Codable, Equatable {
     }
 
     /// The RAW file that stands for `url` where camera, date or EXIF are read: the reference
-    /// frame of a panorama, else the file itself.
+    /// frame of a panorama, the RAW file of a version, else the file itself.
     static func metadataSource(_ url: URL) -> URL {
-        guard isPanorama(url), let p = try? load(url) else { return url }
+        guard isPanorama(url), let p = try? load(url) else { return (try? FrameVersion.raw(url)) ?? url }
         return p.urls(besides: url)[p.reference]
     }
 

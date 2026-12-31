@@ -3,7 +3,7 @@ import AppKit
 /// Clean Up Roll: move the frames that weren't picked out of the roll folder.
 extension AppModel {
     var cleanUpPlan: CleanUpPlan {
-        CleanUpPlan(files: files, picked: rollPicked, panoramas: panoramaFrames)
+        CleanUpPlan(files: files, picked: rollPicked, panoramas: panoramaFrames, originals: originals)
     }
 
     /// Off without picks: everything would go.

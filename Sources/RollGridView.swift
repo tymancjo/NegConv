@@ -174,6 +174,12 @@ struct FrameBadges: View {
                     .help(picked ? "Used in a picked panorama: Clean Up Roll keeps it"
                                  : "Used in a panorama that isn't picked")
             }
+            if let original = model.originals[url] {
+                Image(systemName: "square.on.square")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("Version of \((original as NSString).deletingPathExtension)")
+            }
             if model.isPicked(url) {
                 Image(systemName: "flag.fill")
                     .font(.caption)
@@ -225,12 +231,16 @@ struct FrameContextMenu: View {
         Button(model.isExcluded(url) ? "Include in Roll Analysis" : "Exclude from Roll Analysis") {
             model.toggleExcluded(url)
         }
+        .disabled(FrameVersion.isRawVersion(url))
         Divider()
         Button("Reset Frame") { model.resetFrame(url) }
         Divider()
+        Button("New Version") { model.newVersion(of: url) }
         Button("New Panorama…") { model.selection = url; model.isPanoramaSheetShown = true }
-        if Panorama.isPanorama(url) {
-            Button("Move Panorama to Trash") { model.trashPanorama(url) }
+        if model.originals[url] != nil || FrameVersion.isRawVersion(url) {
+            Button("Move Version to Trash") { model.trashVirtual(url) }
+        } else if Panorama.isPanorama(url) {
+            Button("Move Panorama to Trash") { model.trashVirtual(url) }
         }
     }
 }

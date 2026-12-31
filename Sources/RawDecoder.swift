@@ -98,17 +98,18 @@ actor RawDecoder {
                               asShotTemperature: p.asShot.temperature, asShotTint: p.asShot.tint, bitmap: p.bitmap, fringesFound: p.fringes)
         }
 
+        let raw = try FrameVersion.raw(url)
         let filter: CIRAWFilter
         var asShot = cachedAsShot
         switch mode {
         case .neutralLinear:
-            filter = try cachedNeutralFilter(for: url)
+            filter = try cachedNeutralFilter(for: raw)
             asShot = cachedAsShot
             Self.configureNeutral(filter, settings, asShot: asShot)
         case .appleDefault:
-            guard let fresh = CIRAWFilter(imageURL: url) else { throw RawDecodeError.unsupported(url) }
+            guard let fresh = CIRAWFilter(imageURL: raw) else { throw RawDecodeError.unsupported(raw) }
             filter = fresh
-            if cachedURL != url { cachedCamera = Self.cameraModel(url) }
+            if cachedURL != raw { cachedCamera = Self.cameraModel(raw) }
             asShot = (fresh.neutralTemperature, fresh.neutralTint)
         }
 
@@ -125,7 +126,7 @@ actor RawDecoder {
                                                         y: -image.extent.minY))
         var fringes: Bool?
         if mode == .neutralLinear, settings.removeFringes == true {
-            let p = try FringeCorrector.profiles(for: [url])?.first
+            let p = try FringeCorrector.profiles(for: [raw])?.first
             try Task.checkCancellation()
             fringes = p != nil
             if let p { image = FringeCorrector.corrected(image, p, camera: cachedCamera) }
@@ -169,6 +170,7 @@ actor RawDecoder {
     /// rendered in full float precision and never shares state with the preview decoder.
     static func linearImage(url: URL, settings: DecodeSettings) throws -> CIImage {
         if Panorama.isPanorama(url) { return try panorama(url: url, settings: settings, maxLongEdge: nil).image }
+        let url = try FrameVersion.raw(url)
         guard let f = CIRAWFilter(imageURL: url) else { throw RawDecodeError.unsupported(url) }
         configureNeutral(f, settings, asShot: (f.neutralTemperature, f.neutralTint))
         f.scaleFactor = 1
@@ -183,6 +185,7 @@ actor RawDecoder {
     /// settings as the preview; Core Image's scaled RAW path keeps this fast.
     static func smallLinearImage(url: URL, settings: DecodeSettings, maxLongEdge: CGFloat) throws -> CIImage {
         if Panorama.isPanorama(url) { return try panorama(url: url, settings: settings, maxLongEdge: maxLongEdge).image }
+        let url = try FrameVersion.raw(url)
         let p = settings.removeFringes == true ? try FringeCorrector.profiles(for: [url])?.first : nil
         return try frozenImage(url: url, settings: settings, scale: nil, maxLongEdge: maxLongEdge, fringes: p).image
     }
