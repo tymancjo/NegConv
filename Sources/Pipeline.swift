@@ -312,7 +312,7 @@ enum Pipeline {
         ]) ?? image
     }
 
-    /// Everything after geometry: inversion (skipped for positive frames) → tone (gain, paper, levels) → curves → colour mixer
+    /// Everything after geometry: inversion (skipped for positive frames) → black & white mix (when on) → tone (gain, paper, levels) → curves → colour mixer
     /// → presence → sharpen. The mixer runs before presence so its per-colour luminance still sees
     /// colour when Saturation −100 turns the image black & white (B&W channel mixing).
     /// Sharpening comes on the finished tones, so contrast changes don't re-shape its halos; film
@@ -334,10 +334,22 @@ enum Pipeline {
         let linear = inverted(framed, r)
         // Brightness / colour ranges are measured here, before any layer, and one mask serves the
         // picture and its clean copy, so a layer's own sliders never move its mask.
-        let masks = activeLayerMasks(r, framed: framed,
-                                     space: sourceSize.map { LayerSpace(geometry: r.geometry, sourceSize: $0) })
-        let exposed = locallyExposed(linear, masks)
-        let quiet = r.liftsShadows ? clean.map { locallyExposed($0, masks) } ?? exposed : nil
+        let measured = activeLayerMasks(r, framed: framed,
+                                        space: sourceSize.map { LayerSpace(geometry: r.geometry, sourceSize: $0) })
+        let lit = locallyExposed(linear, measured)
+        let colours = blackWhiteColours(lit, r, sourceSize: sourceSize)
+        let exposed = blackWhite(lit, r, colours: colours)
+        let quiet = r.liftsShadows
+            ? clean.map { blackWhite(locallyExposed($0, measured), r, colours: colours) } ?? exposed : nil
+        // From here on a black & white picture is grey: no colour or single-channel adjustments.
+        let mono = r.isBlackWhite || r.presence.saturation <= -0.995
+        let masks = !r.isBlackWhite ? measured : measured.map { layer, mask in
+            var layer = layer
+            layer.saturation = 0
+            layer.curves = Curves(master: layer.curves.master)
+            return (layer, mask)
+        }
+        let r = r.afterBlackWhite
         let toned = locallySaturated(
             presenced(colorMixed(locallyCurved(curved(toned(exposed, r.tone, r.paper, wide: r.isWide,
                                                                 local: localTone(masks, extent: framed.extent),
@@ -352,7 +364,7 @@ enum Pipeline {
         let size = sourceSize ?? framed.extent.size
         let grainy = r.isPositive && detailScale > 0
             ? grained(sharp, r.grain, longEdge: max(size.width, size.height),
-                      mono: r.presence.saturation <= -0.995, seed: grainSeed)
+                      mono: mono, seed: grainSeed)
             : sharp
         return r.isWide ? gamutFitted(grainy, to: output) : grainy
     }
@@ -503,6 +515,7 @@ enum Kernels {
     static let toneGuideDown: CIKernel = loadGeneral("negToneGuideDown")
     static let toneCoef: CIColorKernel = load("negToneCoef")
     static let colorMix: CIColorKernel = load("negColorMix")
+    static let blackWhite: CIColorKernel = load("negBlackWhite")
     static let presence: CIColorKernel = load("negPresence")
     static let curves: CIKernel = loadGeneral("negCurves")
     static let clip: CIColorKernel = load("negClip")

@@ -266,6 +266,10 @@ enum HelpContent {
         HelpStep(title: "Colour mixer", body: [
             "**⌥⌘M** and click a colour (e.g. the sky), then shift its hue / saturation / luminance. Works in B&W too — it runs before Presence."
         ]),
+        HelpStep(title: "Black & white (digital photos)", body: [
+            "Turn on **Black & white** and pick a filter, as you would screw one in front of the lens: **Yellow**, **Orange** and **Red** darken a blue sky step by step, **Green** lightens leaves. **Strength** fades it. Red brings out more noise in the sky, and thin dark edges if the lens has colour fringes, so turn on **Remove colour fringes** first.",
+            "**Brightness of colours** makes single colours lighter or darker. Or press the hand button (**⌥⌘M**) and drag up or down on the colour in the photo. Exposure, Contrast, Clarity, curves, layers and grain work as usual; the colour mixer and Presence are hidden until you switch back."
+        ]),
         HelpStep(title: "Presence, sharpening, checking", body: [
             "**Vibrance** lifts muted colours (skin protected), **Saturation** scales all colour; both keep brightness (OkLab). Saturation −100 = B&W.",
             "**Sharpen** is a luminance-only unsharp mask on the finished tones. Amount 0–300 %, Radius in full-resolution pixels (≈ 0.6–1 for D810, 0.8–1.2 for D750), Threshold in levels (raise it if grain gets gritty). Judge it at 1:1 — the fitted preview only approximates it.",

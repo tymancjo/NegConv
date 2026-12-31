@@ -139,7 +139,7 @@ struct NegConvApp: App {
                 .disabled(model.selection == nil)
                 Button("Sample Film Base (W)") { model.toggleTool(.sampleBase) }
                 Button("Remove Spots (Q)") { model.toggleTool(.spot) }
-                Button("Colour Mixer Picker") { model.toggleTool(.colorPick) }
+                Button(model.open.isBlackWhite ? "Drag Colour Brightness" : "Colour Mixer Picker") { model.toggleTool(.colorPick) }
                     .keyboardShortcut("m", modifiers: [.command, .option])
                 Button("White Balance Picker (⇧W)") { model.toggleTool(.whiteBalance) }
                 Button(model.showNegative ? "Show Positive" : "Show Negative") { model.showNegative.toggle() }

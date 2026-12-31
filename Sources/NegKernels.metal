@@ -341,6 +341,51 @@ float4 negColorMix(sample_t s, float4 hueA, float4 hueB, float4 satA, float4 sat
     return premul(wide > 0.5 ? rec2020ToSRGB(rgb) : rgb, s.a);
 }
 
+/// Black & white: one grey value from the linear Rec. 2020 channels, like a glass filter in front of
+/// film. wb: white-balance gains (no exposure); weights sum to 1, so neutrals keep their brightness.
+/// Weights below 0 could take a strong opposite colour to black or beyond: under 12 % of its
+/// luminance the value eases out exponentially instead, always above 0 and without a kink.
+///
+/// Colour brightness: ±1.5 EV per band at ±1, interpolated between the two bands (OkLab hue centres
+/// hA, hB in degrees, ascending) and fading out towards grey over the saturation range fade.xy.
+///
+/// Noise: subtracting channels multiplies their noise, worst in the shadows of the red filter. So the
+/// ratio filtered / plain brightness is also taken from `colour` (the picture from negMaskSmooth, smooth
+/// but with edges in place). Where the pixel's own ratio differs by no more than sensor noise would
+/// explain (variance ≈ noise / Y, more in deep shadow, where the sensor's own noise adds to it), the smooth one is used; real colour detail differs more and stays.
+/// The fine detail of the picture itself comes from Y, which is never smoothed.
+/// fade.z = 0: `colour` isn't there (plain luminance needs neither).
+float4 negBlackWhite(sample_t s, sample_t colour, float3 wb, float3 weights,
+                     float4 lumA, float4 lumB, float4 hA, float4 hB, float3 fade,
+                     float exposure, float noise) {
+    if (s.a <= 0.0) return float4(0.0);
+    float3 lin = unpremul(s) * wb;
+    float3 c = srgbTo2020(lin);
+    float Y = max(dot(c, float3(0.2627, 0.6780, 0.0593)), 1.0e-6);
+    float r = dot(weights, c) / Y;
+    if (fade.z > 0.5 && noise > 0.0) {
+        // The smooth colour at this pixel's own lightness (the inverse of negMaskInput).
+        float L = max(linearSRGBToOklab(lin * exposure).x, 0.0);
+        float3 q = srgbTo2020(oklabToLinearSRGB(float3(L, (colour.gb - 0.5) * (L + 0.1))));
+        float rs = dot(weights, q) / max(dot(q, float3(0.2627, 0.6780, 0.0593)), 1.0e-6);
+        float d = r - rs;
+        r = rs + d * d * d / (d * d + noise / Y * (1.0 + 0.01 / Y));
+    }
+    float y = Y * (r < 0.12 ? 0.12 * exp((r - 0.12) / 0.12) : r);
+    if (fade.z > 0.5) {
+        float2 v = colour.gb - 0.5;
+        float centre[9] = { hA.x, hA.y, hA.z, hA.w, hB.x, hB.y, hB.z, hB.w, hA.x + 360.0 };
+        float L[8] = { lumA.x, lumA.y, lumA.z, lumA.w, lumB.x, lumB.y, lumB.z, lumB.w };
+        float h = atan2(v.y, v.x) * 57.29578;
+        if (h < centre[0]) h += 360.0;
+        int i = 0;
+        for (int k = 0; k < 8; k++) { if (h >= centre[k]) { i = k; } }
+        float t = clamp((h - centre[i]) / (centre[i + 1] - centre[i]), 0.0, 1.0);
+        y *= exp2(1.5 * mix(L[i], L[(i + 1) % 8], t) * smoothstep(fade.x, fade.y, length(v)));
+    }
+    return premul(float3(y), s.a);
+}
+
 /// Global saturation and vibrance in OkLab: only chroma (a, b) is scaled, lightness L is
 /// untouched, so brightness doesn't shift the way HSV saturation does (yellows glowing,
 /// blues darkening).

@@ -530,6 +530,8 @@ struct EditRecipe: Codable, Equatable {
     var curves = Curves()
     var color = ColorMix()
     var presence = Presence()
+    /// Positive frames: black & white conversion (ignored for negatives).
+    var blackWhite = BlackWhite()
     var sharpen = Sharpen()
     var spots: [Spot] = []
     /// Local adjustment layers (graduated, radial or whole-picture masks), applied in order.
@@ -661,6 +663,7 @@ extension EditRecipe {
                   curves: c.value(.curves, d.curves),
                   color: c.value(.color, d.color).sanitized,
                   presence: c.value(.presence, d.presence),
+                  blackWhite: c.value(.blackWhite, d.blackWhite),
                   sharpen: c.value(.sharpen, d.sharpen),
                   spots: c.value(.spots, d.spots),
                   layers: c.value(.layers, d.layers),
@@ -761,7 +764,7 @@ extension EditRecipe {
     /// "Before" for the before/after view: the plain inversion (for a positive: the decode with
     /// its base curve). Keeps geometry, spots, film base
     /// and density points; resets exposure/WB, paper, levels, curves, colour mixer, presence,
-    /// sharpening and grain.
+    /// black & white, sharpening and grain.
     var before: EditRecipe {
         var r = self
         r.tone = Tone()
@@ -769,6 +772,7 @@ extension EditRecipe {
         r.curves = Curves()
         r.color = ColorMix()
         r.presence = Presence()
+        r.blackWhite = BlackWhite()
         r.sharpen = Sharpen()
         r.grain = Grain()
         r.layers = []

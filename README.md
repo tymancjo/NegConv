@@ -37,7 +37,7 @@ Already configured in the project: Swift 5 mode, default actor isolation `noniso
 ```bash
 ./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon only since 1.6)
 ```
-Current version: **1.8** (build 26). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
+Current version: **1.9** (build 27). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
 
 ## Workflow (per roll)
 The inspector runs top → bottom in this order.
@@ -55,6 +55,7 @@ The inspector runs top → bottom in this order.
 7. Levels: per channel, then RGB — trims on the print. **Auto RGB Black / White / Both**: darkest channel just to black, brightest just below clipping (midtone unchanged).
    Curves: RGB / R / G / B. Click to add a point (it lands on the curve), drag to move (hold ⇧ for fine), drag a point off the graph to remove it (red ring) or use −; end points move like levels black/white. In/Out shown 0–255. Histogram of the result behind the graph (View ▸ Histogram Above Inspector shows a larger one), other channels' curves shown faintly.
 8. Colour mixer: **⌥⌘M** click a colour (e.g. the sky) and shift its hue / saturation / luminance. Works in B&W too (it runs before Presence).
+   **Black & White** (digital photos, since 1.9): colour filters like glass in front of the lens (Yellow, Orange, Red, Green, with Strength), mixed from the linear channels before the tone stage, plus a brightness slider per colour. The hand button (**⌥⌘M**) sets those by dragging up or down on the photo. Colour mixer and Presence are hidden while it is on.
 9. Presence: **Vibrance** lifts muted colours (skin protected), **Saturation** scales all colour; both keep brightness (OkLab). Saturation −100 = B&W.
    Sharpen: luminance-only unsharp mask, applied last. **Amount** (0–300 %), **Radius** in full-resolution pixels (≈ 0.6–1 for D810, 0.8–1.2 for D750), **Threshold** (levels; raise it if grain gets gritty). Judge it at 1:1 (tap Z / hold ⌥) — the fitted preview only approximates it.
    Check your work: hold **\** for **before** (the plain inversion — crop, spots, base and points kept; exposure/WB, paper, levels, curves, mixer, presence, sharpening reset). Press **J** for the **clipping overlay**: red = will export as pure white, blue = pure black, magenta = both — tested in the export colour space (Adobe RGB for TIFF, sRGB for JPEG), so out-of-gamut colours show too.
@@ -73,7 +74,7 @@ NegConv can also edit ordinary digital RAW photos, not only film scans. Open the
   Switch **Standard / Slide / AgX** at its top. **Slide** (since 1.7): steep middle tones, deep blacks and slightly stronger colour, like slide film — expose for the lights or for the darks. **AgX** tone mapping (as in Blender): bright saturated colours fade smoothly to white instead of shifting hue or clipping. Looks: Base, Punchy, Golden.
 - **Highlights / Shadows** in Exposure & White Balance (these work for negatives too). Since 1.1 they work locally, on an edge-aware brightness map, so a bright sky gets darker while its texture keeps its contrast, without halos.
 - **Colour space** (Base Curve section): new and unedited photos use **Rec. 2020**. The base curve and colour mixer then work in a wide gamut, Highlights at −100 brings everything the sensor recorded back below white at any exposure, and colours are fitted softly into the export's colour space (the preview shows the chosen export format). Photos edited before 1.5 stay on **sRGB (old)** and keep their look; switch them one by one or with **Use for Whole Roll**.
-- **Remove colour fringes** (Lens section, above Noise Reduction): corrects lateral chromatic aberration. The lens is measured in the photo itself (or in all frames of a panorama together) with a free optical centre, so shift lenses work; red and blue are then moved back onto green in approximate camera RGB, in panoramas before stitching. Measured once per photo and cached. Positive frames only.
+- **Remove colour fringes** (since 1.9, Lens section, above Noise Reduction): corrects lateral chromatic aberration. The lens is measured in the photo itself (or in all frames of a panorama together) with a free optical centre, so shift lenses work; red and blue are then moved back onto green in approximate camera RGB, in panoramas before stitching. Measured once per photo and cached. Positive frames only.
 - **Noise Reduction** (above Sharpen): Apple's RAW luminance and colour noise reduction, applied in the decoder. Positive frames only.
 - **Film Grain** (below Sharpen): generated grain measured on Ektar 100 scans, not a texture. **35 mm** or **645** sets its size in the picture, Strength 100 % is the real thing. Strongest in the midtones, gone in black and white. It is sized relative to the whole frame, so it looks the same at any resolution, and is applied before an export is downsized.
 - **Panoramas**: select one of the overlapping frames and press **⇧⌘P** (or right-click → **New Panorama…**), check the ticked frames (2 to 9, one camera), **Create Panorama**. It appears in the list as one photo that is stitched from the RAW data in linear light *before* any edit, so it has the same editing range as a single NEF, and exports like one. Made for shift-lens frames (rows, columns, grids); small camera turns work too, wide turns don't (no cylindrical projection).
@@ -140,6 +141,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | `PanoramaAligner.swift` | Pair matching: coarse correlation → sub-pixel patch matching → RANSAC homography; exposure offset from the overlap |
 | `FringeCorrector.swift` | Colour fringes: patch-wise shift of red and blue against green, robust radial fit with a free centre per frame, correction kernel (`negFringeFix`), cache of measured profiles |
 | `PanoramaSheet.swift` | Choose-frames window |
+| `BlackWhite.swift` | Black & white: filters and colour brightness (`negBlackWhite`), inspector section, drag on the photo |
 | `CleanUp.swift` | Clean Up Roll: what stays and goes (`CleanUpPlan`), moving files with their edit files (`CleanUpMover`) |
 | `CleanUpSheet.swift` | Clean Up Roll window |
 | `Pipeline.swift` | Pure image pipeline: spots (discs + brush strokes) → orient → straighten → crop → invert → tone (gain, paper, levels) → curves → colour mixer → presence → sharpen; `Polyline` helpers; fit layout; kernel loading |

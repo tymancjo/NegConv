@@ -35,7 +35,7 @@ enum SmartAuto {
     /// sliders set; nil if the picture can't be measured. The result doesn't depend on where those
     /// sliders stood before. Layers and spots are not looked at.
     static func adjusted(_ recipe: EditRecipe, linear: CIImage) -> EditRecipe? {
-        guard recipe.isPositive, let probe = Probe(linear) else { return nil }
+        guard recipe.isPositive, let probe = Probe(Pipeline.blackWhite(linear, recipe, colours: Pipeline.blackWhiteColours(linear, recipe, sourceSize: nil))) else { return nil }
         var r = recipe
         r.tone.exposureEV = 0
         r.tone.highlights = 0
@@ -168,6 +168,7 @@ enum SmartAuto {
 
         func measure(_ recipe: EditRecipe, peak: Bool = false,
                      _ change: (inout Tone) -> Void = { _ in }) -> Brightness? {
+            let recipe = recipe.afterBlackWhite
             var tone = recipe.tone
             change(&tone)
             // The copy is too small to show noise, so it is its own clean version (smart Shadows).

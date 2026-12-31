@@ -28,6 +28,7 @@ final class OpenRecipe {
         var curves = Curves()
         var color = ColorMix()
         var presence = Presence()
+        var blackWhite = BlackWhite()
         var sharpen = Sharpen()
         var spots: [Spot] = []
         var layers: [AdjustLayer] = []
@@ -57,6 +58,7 @@ final class OpenRecipe {
         set(\.curves, r.curves)
         set(\.color, r.color)
         set(\.presence, r.presence)
+        set(\.blackWhite, r.blackWhite)
         set(\.sharpen, r.sharpen)
         set(\.spots, r.spots)
         set(\.layers, r.layers)
@@ -80,6 +82,7 @@ final class OpenRecipe {
     var curves: Curves { get { now.curves } set { model.recipe.curves = newValue } }
     var color: ColorMix { get { now.color } set { model.recipe.color = newValue } }
     var presence: Presence { get { now.presence } set { model.recipe.presence = newValue } }
+    var blackWhite: BlackWhite { get { now.blackWhite } set { model.recipe.blackWhite = newValue } }
     var sharpen: Sharpen { get { now.sharpen } set { model.recipe.sharpen = newValue } }
     var spots: [Spot] { get { now.spots } set { model.recipe.spots = newValue } }
     var layers: [AdjustLayer] { get { now.layers } set { model.recipe.layers = newValue } }
@@ -94,6 +97,7 @@ final class OpenRecipe {
     var source: SourceKind { now.source }
     var isPositive: Bool { now.source == .positive }
     var isWide: Bool { isPositive && now.toneSpace == .rec2020 }
+    var isBlackWhite: Bool { isPositive && now.blackWhite.enabled }
     var isRenderable: Bool { now.isRenderable }
     var raisesShadows: Bool { now.raisesShadows }
 }

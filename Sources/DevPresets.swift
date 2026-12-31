@@ -97,6 +97,7 @@ struct PasteOptionsForm: View {
             Toggle("Curves", isOn: $options.curves)
             Toggle("Saturation and vibrance", isOn: $options.presence)
             Toggle("Colour mixer", isOn: $options.colorMix)
+            Toggle("Black & white", isOn: $options.blackWhite)
             Toggle("Sharpening, noise reduction, colour fringes and film grain", isOn: $options.sharpen)
             Toggle("Layers (gradient and radial masks)", isOn: $options.layers)
         }

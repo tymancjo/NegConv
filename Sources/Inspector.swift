@@ -27,8 +27,13 @@ struct InspectorView: View {
                         PaperSection().inspectorTint(InspectorTint.tone)
                         LevelsSection().inspectorTint(InspectorTint.tone)
                         CurvesSection().inspectorTint(InspectorTint.tone)
-                        ColorMixSection().inspectorTint(InspectorTint.color)
-                        PresenceSection().inspectorTint(InspectorTint.color)
+                        if model.open.isPositive {
+                            BlackWhiteSection().inspectorTint(InspectorTint.color)
+                        }
+                        if !model.open.isBlackWhite {
+                            ColorMixSection().inspectorTint(InspectorTint.color)
+                            PresenceSection().inspectorTint(InspectorTint.color)
+                        }
                         if model.open.isPositive {
                             LensSection().inspectorTint(InspectorTint.detail)
                             NoiseReductionSection().inspectorTint(InspectorTint.detail)

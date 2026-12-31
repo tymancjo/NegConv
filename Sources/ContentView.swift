@@ -335,7 +335,9 @@ private struct PhotoArea: View {
                         model.straighten(lineFrom: a, to: b)
                     }
                 case .colorPick:
-                    if let shown = model.displayImage {
+                    if let shown = model.displayImage, model.open.isBlackWhite {
+                        BlackWhiteDragOverlay(imageSize: shown.extent.size, zoom: model.fitZoom)
+                    } else if let shown = model.displayImage {
                         WhiteBalanceOverlay(imageSize: shown.extent.size, zoom: model.fitZoom,
                                             message: "Click the colour you want to adjust (e.g. the sky)") { p in
                             model.pickColorBand(at: p)

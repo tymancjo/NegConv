@@ -571,6 +571,26 @@ final class AppModel {
         tool = .none
     }
 
+    /// Start of a drag on the photo: the colour bands under the pointer and their shares, the larger
+    /// one scaled to 1. nil (with a message) where the photo has no clear colour.
+    func blackWhiteBands(at p: CGPoint) -> [(band: Int, share: Float)]? {
+        guard let decode = currentDecode, recipe.isRenderable else { return nil }
+        let space = LayerSpace(geometry: recipe.geometry, sourceSize: decode.image.extent.size)
+        guard let source = Pipeline.maskSource(Pipeline.framed(decode.image, recipe), recipe, space),
+              let v = Analyzer.average(source, around: p, radiusFraction: 0.003) else { return nil }
+        let sample = MaskSample(v)
+        guard sample.saturation > 0.025 else {
+            errorMessage = "That spot is almost neutral. Pick a more colourful area."
+            return nil
+        }
+        errorMessage = nil
+        let bands = BlackWhite.bands(at: sample.hue)
+        let top: Float = max(bands[0].share, bands[1].share)
+        var out: [(band: Int, share: Float)] = []
+        for b in bands where b.share > 0.05 * top { out.append((band: b.band, share: b.share / top)) }
+        return out
+    }
+
     // MARK: - View ↔ framed-image mapping (fit view and 1:1 view)
 
     private var backingScale: CGFloat { NSScreen.main?.backingScaleFactor ?? 2 }
@@ -828,6 +848,7 @@ final class AppModel {
         var whiteBalance = true
         var levels = true
         var colorMix = true
+        var blackWhite = true
         var presence = true
         var sharpen = true
         var paper = true
@@ -851,6 +872,7 @@ final class AppModel {
             whiteBalance = try b(.whiteBalance, d.whiteBalance)
             levels = try b(.levels, d.levels)
             colorMix = try b(.colorMix, d.colorMix)
+            blackWhite = try b(.blackWhite, colorMix)       // presets from before 1.9
             presence = try b(.presence, d.presence)
             sharpen = try b(.sharpen, d.sharpen)
             paper = try b(.paper, d.paper)
@@ -967,6 +989,7 @@ final class AppModel {
         }
         if o.levels { r.tone.levels = s.tone.levels }
         if o.colorMix { r.color = s.color }
+        if o.blackWhite { r.blackWhite = s.blackWhite }
         if o.presence { r.presence = s.presence }
         if o.sharpen {
             r.sharpen = s.sharpen
@@ -1724,6 +1747,7 @@ final class AppModel {
             r.denoise = Denoise()
             r.removeFringes = false
             r.grain = Grain()
+            r.blackWhite = BlackWhite()
         }
         return r
     }
@@ -2496,8 +2520,12 @@ extension AppModel {
         guard let decode = preview, decode.url == selection, recipe.isRenderable else { return }
         var r = recipe
         r.tone.levels.master = ChannelLevels()
-        let linear = Pipeline.inverted(Pipeline.framed(decode.image, r), r)
-        let clean = r.liftsShadows ? decode.clean.map { Pipeline.framed($0, r) } ?? linear : nil
+        let framed = Pipeline.framed(decode.image, r)
+        let colours = Pipeline.blackWhiteColours(framed, r, sourceSize: decode.image.extent.size)
+        let linear = Pipeline.blackWhite(Pipeline.inverted(framed, r), r, colours: colours)
+        let clean = r.liftsShadows
+            ? decode.clean.map { Pipeline.blackWhite(Pipeline.framed($0, r), r, colours: colours) } ?? linear : nil
+        r = r.afterBlackWhite
         let toned = Pipeline.toned(linear, r.tone, r.paper, wide: r.isWide, clean: clean)
         guard let pts = Analyzer.autoLevels(toned) else { return }
         // Endpoints are measured in the master's INPUT space, so each is independent of the other.
