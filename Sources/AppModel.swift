@@ -970,7 +970,7 @@ final class AppModel {
         if o.presence { r.presence = s.presence }
         if o.sharpen {
             r.sharpen = s.sharpen
-            if r.isPositive { r.denoise = s.denoise; r.grain = s.grain }
+            if r.isPositive { r.denoise = s.denoise; r.grain = s.grain; r.removeFringes = s.removeFringes }
         }
         if o.paper { r.paper = s.paper }
         else if o.mode, s.source != target.source { r = Self.switched(r, to: r.source) }
@@ -1065,12 +1065,12 @@ final class AppModel {
         let settings: DecodeSettings
         let mode: DecodeMode
 
-        /// Same picture apart from noise reduction: good enough to keep showing while the new
+        /// Same picture apart from noise reduction and colour fringes: good enough to keep showing while the new
         /// decode is on its way. (A different white balance is not; the preview is closer then.)
         func differsOnlyInNoiseReduction(from o: FullResKey) -> Bool {
             var a = settings, b = o.settings
-            a.luminanceNR = 0; a.colorNR = 0
-            b.luminanceNR = 0; b.colorNR = 0
+            a.luminanceNR = 0; a.colorNR = 0; a.removeFringes = nil
+            b.luminanceNR = 0; b.colorNR = 0; b.removeFringes = nil
             return url == o.url && mode == o.mode && a == b
         }
     }
@@ -1311,7 +1311,7 @@ final class AppModel {
     }
 
     /// Stop loading a full-res copy nobody wants any more, and free the loaded one unless it can
-    /// stand in until its replacement arrives (only the noise reduction changed).
+    /// stand in until its replacement arrives (only the noise reduction or the fringe correction changed).
     private func dropFullResIfStale() {
         let want = currentKey
         if fullResKey != want {
@@ -1722,6 +1722,7 @@ final class AppModel {
             if r.paper == .digital || r.paper.curve != .filmic { r.paper = Paper() }   // Slide and AgX are positive-only
             r.rawWhiteBalance = nil
             r.denoise = Denoise()
+            r.removeFringes = false
             r.grain = Grain()
         }
         return r

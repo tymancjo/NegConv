@@ -21,6 +21,9 @@ struct DecodeSettings: Codable, Equatable {
     /// Positive (digital) frames only: CIRAWFilter noise reduction, 0…1. Always 0 for negatives.
     var luminanceNR: Float = 0
     var colorNR: Float = 0
+    /// Positive (digital) frames only: remove colour fringes (FringeCorrector). nil = off, so it
+    /// isn't written and the fingerprints of existing rolls stay valid.
+    var removeFringes: Bool?
 
     /// The decode a given frame is rendered from. Negatives use the roll's fixed settings;
     /// positive (digital) frames use their own white balance — as shot unless the user set a
@@ -31,10 +34,10 @@ struct DecodeSettings: Codable, Equatable {
         let nr = r.denoise.sanitized
         if let wb = r.rawWhiteBalance {
             return DecodeSettings(temperature: wb.temperature, tint: wb.tint, exposureEV: 0, asShot: false,
-                                  luminanceNR: nr.luminance, colorNR: nr.color)
+                                  luminanceNR: nr.luminance, colorNR: nr.color, removeFringes: r.removeFringes ? true : nil)
         }
         return DecodeSettings(temperature: 0, tint: 0, exposureEV: 0, asShot: true,
-                              luminanceNR: nr.luminance, colorNR: nr.color)
+                              luminanceNR: nr.luminance, colorNR: nr.color, removeFringes: r.removeFringes ? true : nil)
     }
 }
 
@@ -547,6 +550,9 @@ struct EditRecipe: Codable, Equatable {
 
     /// Positive frames: how raised Shadows work. Classic is the rendering up to 1.5.
     var shadowStyle: ShadowStyle = .smart
+    /// Positive frames: move the red and blue the lens drew at a slightly different size back onto
+    /// green (ignored for negatives).
+    var removeFringes = false
 
     /// Raised Shadows, global or in a layer, need the clean copy of the decode (ShadowCleaner).
     var liftsShadows: Bool { isPositive && shadowStyle == .smart && raisesShadows }
@@ -578,7 +584,8 @@ extension DecodeSettings {
                   exposureEV: c.value(.exposureEV, d.exposureEV),
                   asShot: c.value(.asShot, d.asShot),
                   luminanceNR: c.value(.luminanceNR, d.luminanceNR),
-                  colorNR: c.value(.colorNR, d.colorNR))
+                  colorNR: c.value(.colorNR, d.colorNR),
+                  removeFringes: c.value(.removeFringes, d.removeFringes))
     }
 }
 
@@ -663,7 +670,8 @@ extension EditRecipe {
                   denoise: c.value(.denoise, d.denoise),
                   grain: c.value(.grain, d.grain),
                   toneSpace: c.value(.toneSpace, InversionSpace.srgb),      // before 1.5
-                  shadowStyle: c.value(.shadowStyle, d.shadowStyle))
+                  shadowStyle: c.value(.shadowStyle, d.shadowStyle),
+                  removeFringes: c.value(.removeFringes, d.removeFringes))
         // Written before 1.5 but never edited (e.g. by Set Whole Roll to Positive): no look to keep.
         if isPositive, !c.contains(.toneSpace), isUntouched { toneSpace = .rec2020 }
         // Before 1.6: frames with raised Shadows keep their look, for the others nothing changes.

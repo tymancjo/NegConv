@@ -717,5 +717,53 @@ float4 negGrain(coreimage::sample_t s, coreimage::sample_t fine, coreimage::samp
     return premul(rec2020ToSRGB(c * exp(p.z * slope * n)), s.a);
 }
 
+// MARK: - Colour fringes (see FringeCorrector)
+
+static inline float3 fringeCubic(coreimage::sampler src, float2 p, float2 size) {
+    float2 lo = float2(0.5), hi = size - 0.5;
+    float2 b = floor(p - 0.5) + 0.5, f = p - b;
+    float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+    float wx[4] = { w0.x, w1.x, w2.x, w3.x }, wy[4] = { w0.y, w1.y, w2.y, w3.y };
+    float3 sum = float3(0.0);
+    for (int j = 0; j < 4; j++) {
+        for (int i = 0; i < 4; i++) {
+            float2 q = clamp(b + float2(float(i) - 1.0, float(j) - 1.0), lo, hi);
+            sum += wx[i] * wy[j] * src.sample(src.transform(q)).rgb;
+        }
+    }
+    return sum;
+}
+
+/// Moves the camera's red and blue back onto its green. place: lens centre in pixels, pixels per unit.
+/// a = linear sRGB -> camera RGB (rows), b = back.
+float4 negFringeFix(coreimage::sampler src, float3 red, float3 blue, float3 place, float2 size,
+                    float3 a0, float3 a1, float3 a2, float3 b0, float3 b1, float3 b2,
+                    coreimage::destination dest) {
+    float2 p = dest.coord();
+    float2 d = p - place.xy;
+    float r2 = dot(d, d) / (place.z * place.z);
+    float3 c;
+    c.r = dot(a0, fringeCubic(src, p - (red.x + r2 * (red.y + r2 * red.z)) * d, size));
+    c.g = dot(a1, src.sample(src.transform(p)).rgb);
+    c.b = dot(a2, fringeCubic(src, p - (blue.x + r2 * (blue.y + r2 * blue.z)) * d, size));
+    return float4(dot(b0, c), dot(b1, c), dot(b2, c), 1.0);
+}
+
+float4 negFringeLog(coreimage::sample_t s, float3 a0, float3 a1, float3 a2) {
+    float3 c = float3(dot(a0, s.rgb), dot(a1, s.rgb), dot(a2, s.rgb));
+    return float4(log2(max(c, float3(1.0e-3))), 1.0);
+}
+float4 negFringeBand(coreimage::sample_t fine, coreimage::sample_t large) {
+    return float4(fine.rgb - large.rgb, 1.0);
+}
+/// 1 where nothing is clipped or nearly black.
+float4 negFringeMask(coreimage::sample_t s, float3 a0, float3 a1, float3 a2) {
+    float3 c = float3(dot(a0, s.rgb), dot(a1, s.rgb), dot(a2, s.rgb));
+    float top = max(c.r, max(c.g, c.b));
+    float ok = top < 0.8 && max(c.g, min(c.r, c.b)) > 0.004 ? 1.0 : 0.0;
+    return float4(ok, ok, ok, 1.0);
+}
+
 }
 }

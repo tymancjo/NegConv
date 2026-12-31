@@ -531,6 +531,10 @@ enum Kernels {
     static let shadowPower: CIKernel = loadGeneral("negShadowPower")
     static let shadowShrink: CIKernel = loadGeneral("negShadowShrink")
     static let shadowJoin: CIColorKernel = load("negShadowJoin")
+    static let fringeFix: CIKernel = loadGeneral("negFringeFix")
+    static let fringeLog: CIColorKernel = load("negFringeLog")
+    static let fringeBand: CIColorKernel = load("negFringeBand")
+    static let fringeMask: CIColorKernel = load("negFringeMask")
 
     private static func loadGeneral(_ name: String) -> CIKernel {
         guard let url = Bundle.main.url(forResource: "default", withExtension: "metallib"),

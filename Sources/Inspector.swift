@@ -30,6 +30,7 @@ struct InspectorView: View {
                         ColorMixSection().inspectorTint(InspectorTint.color)
                         PresenceSection().inspectorTint(InspectorTint.color)
                         if model.open.isPositive {
+                            LensSection().inspectorTint(InspectorTint.detail)
                             NoiseReductionSection().inspectorTint(InspectorTint.detail)
                         }
                         SharpenSection().inspectorTint(InspectorTint.detail)
@@ -586,6 +587,32 @@ struct PresenceSection: View {
                 .foregroundStyle(.secondary)
         }
         .disabled(!model.open.isRenderable)
+    }
+}
+
+// MARK: - Lens (positive frames)
+
+struct LensSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var open = model.open
+
+        InspectorGroup {
+            Toggle("Remove colour fringes", isOn: $open.removeFringes)
+                .toggleStyle(InspectorSwitchStyle())
+            if model.open.removeFringes, model.preview?.fringesFound == false {
+                Label("No fringes to correct in this photo", systemImage: "checkmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            InspectorHeader("Lens")
+        } footer: {
+            Text("Removes red and blue lines along edges, which some lenses draw away from their centre. The lens is measured in the photo itself, also when it is shifted; the first time takes a few seconds. Digital frames only.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 

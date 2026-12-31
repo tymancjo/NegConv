@@ -269,6 +269,7 @@ enum HelpContent {
         HelpStep(title: "Presence, sharpening, checking", body: [
             "**Vibrance** lifts muted colours (skin protected), **Saturation** scales all colour; both keep brightness (OkLab). Saturation −100 = B&W.",
             "**Sharpen** is a luminance-only unsharp mask on the finished tones. Amount 0–300 %, Radius in full-resolution pixels (≈ 0.6–1 for D810, 0.8–1.2 for D750), Threshold in levels (raise it if grain gets gritty). Judge it at 1:1 — the fitted preview only approximates it.",
+            "**Remove colour fringes** (Lens section, digital photos and panoramas): takes away the red and blue lines some lenses draw along edges, stronger away from the lens centre. NegConv measures the lens in the photo itself, so it also works for old and shifted lenses. The first time takes a few seconds per RAW file, after that it costs nothing while editing. Purple glow around very bright light is something else and stays.",
             "**Film Grain** (digital photos only): generated grain with the size, strength and colour of Ektar 100. 100 % is the real strength; **35 mm** shows it larger than **645**. Judge it at 1:1.",
             "Hold `\\` for before, press **J** for the clipping overlay.",
             "**Match frames**: pin a finished frame as **reference** (**⇧R**). On the next frames show it side by side (**⌥⌘R**) or hold **R** to flash it in place, and use **Match WB to Reference** (**⇧⌥⌘W**) to copy its colour balance (neutral midtones; exposure untouched)."

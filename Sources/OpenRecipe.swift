@@ -38,6 +38,7 @@ final class OpenRecipe {
         var grain = Grain()
         var toneSpace = InversionSpace.rec2020
         var shadowStyle = ShadowStyle.smart
+        var removeFringes = false
         var isRenderable = false
         var raisesShadows = false
         init() {}
@@ -66,6 +67,7 @@ final class OpenRecipe {
         set(\.grain, r.grain)
         set(\.toneSpace, r.toneSpace)
         set(\.shadowStyle, r.shadowStyle)
+        set(\.removeFringes, r.removeFringes)
         set(\.isRenderable, r.isRenderable)
         set(\.raisesShadows, r.raisesShadows)
     }
@@ -86,6 +88,7 @@ final class OpenRecipe {
     var grain: Grain { get { now.grain } set { model.recipe.grain = newValue } }
     var toneSpace: InversionSpace { get { now.toneSpace } set { model.recipe.toneSpace = newValue } }
     var shadowStyle: ShadowStyle { get { now.shadowStyle } set { model.recipe.shadowStyle = newValue } }
+    var removeFringes: Bool { get { now.removeFringes } set { model.recipe.removeFringes = newValue } }
 
     var rawWhiteBalance: RawWhiteBalance? { now.rawWhiteBalance }
     var source: SourceKind { now.source }

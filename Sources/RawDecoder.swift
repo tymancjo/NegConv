@@ -24,6 +24,8 @@ struct DecodedRaw {
     var asShotTint: Float = 0
     /// The pixels behind `image` (shared, not a copy).
     var bitmap: CGImage?
+    /// Colour fringes were measured (and corrected). nil: not asked for.
+    var fringesFound: Bool?
     /// Noise-free copy for smart Shadows, once a frame needs it (ShadowCleaner).
     var clean: CIImage?
 
@@ -93,7 +95,7 @@ actor RawDecoder {
             return DecodedRaw(url: url, image: p.image, nativeSize: p.size, scale: Float(p.scale),
                               camera: Self.cameraModel(Panorama.metadataSource(url)),
                               seconds: Date().timeIntervalSince(start),
-                              asShotTemperature: p.asShot.temperature, asShotTint: p.asShot.tint, bitmap: p.bitmap)
+                              asShotTemperature: p.asShot.temperature, asShotTint: p.asShot.tint, bitmap: p.bitmap, fringesFound: p.fringes)
         }
 
         let filter: CIRAWFilter
@@ -121,6 +123,13 @@ actor RawDecoder {
         guard var image = filter.outputImage else { throw RawDecodeError.renderFailed(url) }
         image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX,
                                                         y: -image.extent.minY))
+        var fringes: Bool?
+        if mode == .neutralLinear, settings.removeFringes == true {
+            let p = try FringeCorrector.profiles(for: [url])?.first
+            try Task.checkCancellation()
+            fringes = p != nil
+            if let p { image = FringeCorrector.corrected(image, p, camera: cachedCamera) }
+        }
 
         // Render once to a half-float bitmap in the working space ("freeze" the decode).
         guard let cg = RenderEngine.previewContext.createCGImage(
@@ -140,7 +149,8 @@ actor RawDecoder {
                           seconds: Date().timeIntervalSince(start),
                           asShotTemperature: asShot.temperature,
                           asShotTint: asShot.tint,
-                          bitmap: cg)
+                          bitmap: cg,
+                          fringesFound: fringes)
     }
 
     // MARK: - Private
@@ -163,20 +173,24 @@ actor RawDecoder {
         configureNeutral(f, settings, asShot: (f.neutralTemperature, f.neutralTint))
         f.scaleFactor = 1
         guard let img = f.outputImage else { throw RawDecodeError.renderFailed(url) }
-        return img.transformed(by: CGAffineTransform(translationX: -img.extent.minX,
-                                                     y: -img.extent.minY))
+        let image = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX,
+                                                          y: -img.extent.minY))
+        guard settings.removeFringes == true, let p = try FringeCorrector.profiles(for: [url])?.first else { return image }
+        return FringeCorrector.corrected(image, p, camera: cameraModel(url))
     }
 
     /// Small, frozen linear decode for measurements (roll analysis, roll base). Same neutral
     /// settings as the preview; Core Image's scaled RAW path keeps this fast.
     static func smallLinearImage(url: URL, settings: DecodeSettings, maxLongEdge: CGFloat) throws -> CIImage {
         if Panorama.isPanorama(url) { return try panorama(url: url, settings: settings, maxLongEdge: maxLongEdge).image }
-        return try frozenImage(url: url, settings: settings, scale: nil, maxLongEdge: maxLongEdge).image
+        let p = settings.removeFringes == true ? try FringeCorrector.profiles(for: [url])?.first : nil
+        return try frozenImage(url: url, settings: settings, scale: nil, maxLongEdge: maxLongEdge, fringes: p).image
     }
 
     /// One RAW file, linear and rendered to memory, at `scale` or fitted into `maxLongEdge`.
+    /// Colour fringes are only removed with a profile (`fringes`), whatever the settings say.
     static func frozenImage(url: URL, settings: DecodeSettings, scale: Double?,
-                            maxLongEdge: CGFloat = .infinity,
+                            maxLongEdge: CGFloat = .infinity, fringes: FringeProfile? = nil,
                             open: (URL) throws -> OpenFilter = openFilter) throws -> (image: CIImage, nativeSize: CGSize) {
         let (f, asShot) = try open(url)
         configureNeutral(f, settings, asShot: asShot)
@@ -184,6 +198,7 @@ actor RawDecoder {
         f.scaleFactor = Float(scale ?? min(1, maxLongEdge / max(n.width, n.height, 1)))
         guard var img = f.outputImage else { throw RawDecodeError.renderFailed(url) }
         img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+        if let fringes { img = FringeCorrector.corrected(img, fringes, camera: cameraModel(url)) }
         guard let cg = RenderEngine.previewContext.createCGImage(
             img, from: img.extent, format: .RGBAh,
             colorSpace: RenderEngine.workingSpace, deferred: false
@@ -197,7 +212,8 @@ actor RawDecoder {
     /// get the same white balance: with "as shot", the reference frame's.
     static func panorama(url: URL, settings: DecodeSettings, maxLongEdge: CGFloat?,
                          open: (URL) throws -> OpenFilter = openFilter) throws
-        -> (image: CIImage, bitmap: CGImage, size: CGSize, scale: Double, asShot: (temperature: Float, tint: Float)) {
+        -> (image: CIImage, bitmap: CGImage, size: CGSize, scale: Double, asShot: (temperature: Float, tint: Float),
+            fringes: Bool?) {
         let pano = try Panorama.load(url)
         let urls = pano.urls(besides: url)
         for u in urls where !FileManager.default.fileExists(atPath: u.path) {
@@ -211,9 +227,11 @@ actor RawDecoder {
             shared.temperature = asShot.temperature
             shared.tint = asShot.tint
         }
-        let images = try urls.map { u in
+        // Every frame is corrected before it is warped: the lens centre is somewhere else in each.
+        let profiles = settings.removeFringes == true ? try FringeCorrector.profiles(for: urls) : nil
+        let images = try urls.enumerated().map { i, u in
             try Task.checkCancellation()
-            return try autoreleasepool { try frozenImage(url: u, settings: shared, scale: scale, open: open).image }
+            return try autoreleasepool { try frozenImage(url: u, settings: shared, scale: scale, fringes: profiles?[i], open: open).image }
         }
         guard let stitched = pano.stitched(images, scale: scale),
               let cg = RenderEngine.previewContext.createCGImage(
@@ -221,7 +239,7 @@ actor RawDecoder {
                 colorSpace: RenderEngine.workingSpace, deferred: false)
         else { throw RawDecodeError.renderFailed(url) }
         return (CIImage(cgImage: cg, options: [.colorSpace: RenderEngine.workingSpace]), cg, pano.size, scale,
-                (asShot.temperature, asShot.tint))
+                (asShot.temperature, asShot.tint), settings.removeFringes == true ? profiles != nil : nil)
     }
 
     /// A linear decode: the output should be proportional to the light that hit the sensor.
@@ -250,7 +268,7 @@ actor RawDecoder {
         f.exposure = s.exposureEV
     }
 
-    private static func cameraModel(_ url: URL) -> String {
+    static func cameraModel(_ url: URL) -> String {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
               let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any],
