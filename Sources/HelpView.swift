@@ -201,6 +201,7 @@ enum HelpContent {
     static let overview: [String] = [
         "NegConv converts camera-scanned colour negatives (Nikon NEF, Canon CR2/CR3, Fujifilm RAF) into positives. Developed on a Nikon D810 / D750.",
         "Everything is **non-destructive**: each frame's edits live in a JSON sidecar next to the RAW file, and roll-wide settings live in `NegConv Roll.json` in the roll folder. Nothing touches your RAW files.",
+        "Each edit also remembers the version of Apple's RAW decoder it was made with, so a **macOS update** doesn't change finished photos. If this Mac normally uses another version, the inspector says so and offers **Use Current**. Photos edited before NegConv 1.11 get the version this Mac normally uses when you open their folder.",
         "## How the inspector is organised",
         "The inspector runs **top → bottom in processing order**: RAW decode → geometry → inversion (film base and density points) → roll → reference → exposure & white balance → layers → paper → levels → curves → colour mixer → presence → sharpening → film grain (digital photos) → spots → shooting data. Work through it in that order.",
         "## Sliders",
@@ -267,7 +268,7 @@ enum HelpContent {
             "**⌥⌘M** and click a colour (e.g. the sky), then shift its hue / saturation / luminance. Works in B&W too — it runs before Presence."
         ]),
         HelpStep(title: "Black & white (digital photos)", body: [
-            "Turn on **Black & white** and pick a filter, as you would screw one in front of the lens: **Yellow**, **Orange** and **Red** darken a blue sky step by step, **Green** lightens leaves. **Strength** fades it. Red brings out more noise in the sky, and thin dark edges if the lens has colour fringes, so turn on **Remove colour fringes** first.",
+            "Turn on **Black & white** and pick a filter, as you would screw one in front of the lens: **Yellow**, **Orange** and **Red** darken a blue sky step by step, **Green** lightens leaves. **Strength** fades it. Red brings out more noise in the sky, and thin dark edges if the lens has colour fringes: turn on **Remove colour fringes** just below (the same switch as in Lens).",
             "**Brightness of colours** makes single colours lighter or darker. Or press the hand button (**⌥⌘M**) and drag up or down on the colour in the photo. Exposure, Contrast, Clarity, curves, layers and grain work as usual; the colour mixer and Presence are hidden until you switch back."
         ]),
         HelpStep(title: "Presence, sharpening, checking", body: [

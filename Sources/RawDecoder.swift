@@ -62,20 +62,32 @@ actor RawDecoder {
     static let supportedExtensions: Set<String> = ["nef", "cr2", "cr3", "raf"]
 
     private var cachedURL: URL?
+    private var cachedVersion: String?
     private var cachedFilter: CIRAWFilter?
     private var cachedCamera = "—"
-    /// As-shot WB of the cached filter, captured before our settings overwrite it.
+    /// Full size and as-shot WB of the cached filter, captured before our settings overwrite them.
+    private var cachedNativeSize = CGSize.zero
     private var cachedAsShot: (temperature: Float, tint: Float) = (5500, 0)
 
     /// The same for the frames of the current panorama.
     private var panoURL: URL?
+    private var panoVersion: String?
     private var panoFilters: [URL: OpenFilter] = [:]
 
-    typealias OpenFilter = (filter: CIRAWFilter, asShot: (temperature: Float, tint: Float))
+    /// `nativeSize` is read before anything is scaled: with decoder version 9 the filter reports a
+    /// smaller one as soon as `scaleFactor` is set. Never read it from a filter in use.
+    typealias OpenFilter = (filter: CIRAWFilter, asShot: (temperature: Float, tint: Float), nativeSize: CGSize)
 
-    static func openFilter(_ url: URL) throws -> OpenFilter {
+    /// `version`: decoder version (see `RawVersions`), nil = macOS's default. It is set before anything
+    /// else is read or set, because the other settings may depend on it.
+    static func openFilter(_ url: URL, version: String? = nil) throws -> OpenFilter {
         guard let f = CIRAWFilter(imageURL: url) else { throw RawDecodeError.unsupported(url) }
-        return (f, (f.neutralTemperature, f.neutralTint))
+        RawVersions.note(url, f)
+        if let version, let v = RawVersions.closest(to: version, in: f.supportedDecoderVersions.map(\.rawValue)),
+           v != f.decoderVersion.rawValue {
+            f.decoderVersion = CIRAWDecoderVersion(rawValue: v)
+        }
+        return (f, (f.neutralTemperature, f.neutralTint), f.nativeSize)
     }
 
     func decode(url: URL,
@@ -85,10 +97,14 @@ actor RawDecoder {
         try Task.checkCancellation()        // superseded while waiting for the previous decode
         let start = Date()
         if Panorama.isPanorama(url) {
-            if panoURL != url { panoURL = url; panoFilters = [:] }
-            let p = try Self.panorama(url: url, settings: settings, maxLongEdge: maxLongEdge) { u in
+            if panoURL != url || panoVersion != settings.rawVersion {
+                panoURL = url
+                panoVersion = settings.rawVersion
+                panoFilters = [:]
+            }
+            let p = try Self.panorama(url: url, settings: settings, maxLongEdge: maxLongEdge) { u, version in
                 if let f = panoFilters[u] { return f }
-                let f = try Self.openFilter(u)
+                let f = try Self.openFilter(u, version: version)
                 panoFilters[u] = f
                 return f
             }
@@ -100,20 +116,22 @@ actor RawDecoder {
 
         let raw = try FrameVersion.raw(url)
         let filter: CIRAWFilter
+        let native: CGSize
         var asShot = cachedAsShot
         switch mode {
         case .neutralLinear:
-            filter = try cachedNeutralFilter(for: raw)
+            filter = try cachedNeutralFilter(for: raw, version: settings.rawVersion)
             asShot = cachedAsShot
+            native = cachedNativeSize
             Self.configureNeutral(filter, settings, asShot: asShot)
         case .appleDefault:
             guard let fresh = CIRAWFilter(imageURL: raw) else { throw RawDecodeError.unsupported(raw) }
             filter = fresh
             if cachedURL != raw { cachedCamera = Self.cameraModel(raw) }
             asShot = (fresh.neutralTemperature, fresh.neutralTint)
+            native = fresh.nativeSize
         }
 
-        let native = filter.nativeSize
         let longEdge = max(native.width, native.height)
         let scale: Float = {
             guard let maxLongEdge, longEdge > 0 else { return 1 }
@@ -156,13 +174,15 @@ actor RawDecoder {
 
     // MARK: - Private
 
-    private func cachedNeutralFilter(for url: URL) throws -> CIRAWFilter {
-        if url == cachedURL, let cachedFilter { return cachedFilter }
-        guard let filter = CIRAWFilter(imageURL: url) else { throw RawDecodeError.unsupported(url) }
+    private func cachedNeutralFilter(for url: URL, version: String?) throws -> CIRAWFilter {
+        if url == cachedURL, version == cachedVersion, let cachedFilter { return cachedFilter }
+        let (filter, asShot, nativeSize) = try Self.openFilter(url, version: version)
         cachedURL = url
+        cachedVersion = version
         cachedFilter = filter
         cachedCamera = Self.cameraModel(url)
-        cachedAsShot = (filter.neutralTemperature, filter.neutralTint)
+        cachedAsShot = asShot
+        cachedNativeSize = nativeSize
         return filter
     }
 
@@ -171,8 +191,8 @@ actor RawDecoder {
     static func linearImage(url: URL, settings: DecodeSettings) throws -> CIImage {
         if Panorama.isPanorama(url) { return try panorama(url: url, settings: settings, maxLongEdge: nil).image }
         let url = try FrameVersion.raw(url)
-        guard let f = CIRAWFilter(imageURL: url) else { throw RawDecodeError.unsupported(url) }
-        configureNeutral(f, settings, asShot: (f.neutralTemperature, f.neutralTint))
+        let (f, asShot, _) = try openFilter(url, version: settings.rawVersion)
+        configureNeutral(f, settings, asShot: asShot)
         f.scaleFactor = 1
         guard let img = f.outputImage else { throw RawDecodeError.renderFailed(url) }
         let image = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX,
@@ -194,10 +214,10 @@ actor RawDecoder {
     /// Colour fringes are only removed with a profile (`fringes`), whatever the settings say.
     static func frozenImage(url: URL, settings: DecodeSettings, scale: Double?,
                             maxLongEdge: CGFloat = .infinity, fringes: FringeProfile? = nil,
-                            open: (URL) throws -> OpenFilter = openFilter) throws -> (image: CIImage, nativeSize: CGSize) {
-        let (f, asShot) = try open(url)
+                            open: (URL, String?) throws -> OpenFilter = openFilter) throws -> (image: CIImage, nativeSize: CGSize) {
+        let (f, asShot, nativeSize) = try open(url, settings.rawVersion)
         configureNeutral(f, settings, asShot: asShot)
-        var n = f.nativeSize
+        var n = nativeSize
         f.scaleFactor = Float(scale ?? min(1, maxLongEdge / max(n.width, n.height, 1)))
         guard var img = f.outputImage else { throw RawDecodeError.renderFailed(url) }
         img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
@@ -214,7 +234,7 @@ actor RawDecoder {
     /// A panorama, stitched from its RAW frames in linear light and rendered to memory. All frames
     /// get the same white balance: with "as shot", the reference frame's.
     static func panorama(url: URL, settings: DecodeSettings, maxLongEdge: CGFloat?,
-                         open: (URL) throws -> OpenFilter = openFilter) throws
+                         open: (URL, String?) throws -> OpenFilter = openFilter) throws
         -> (image: CIImage, bitmap: CGImage, size: CGSize, scale: Double, asShot: (temperature: Float, tint: Float),
             fringes: Bool?) {
         let pano = try Panorama.load(url)
@@ -223,7 +243,7 @@ actor RawDecoder {
             throw PanoramaError.missing(u.lastPathComponent)
         }
         let scale = maxLongEdge.map { min(1, Double($0) / Double(max(pano.width, pano.height))) } ?? 1
-        let asShot = try open(urls[pano.reference]).asShot
+        let asShot = try open(urls[pano.reference], settings.rawVersion).asShot
         var shared = settings
         if settings.asShot {
             shared.asShot = false

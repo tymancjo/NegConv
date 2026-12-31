@@ -24,20 +24,24 @@ struct DecodeSettings: Codable, Equatable {
     /// Positive (digital) frames only: remove colour fringes (FringeCorrector). nil = off, so it
     /// isn't written and the fingerprints of existing rolls stay valid.
     var removeFringes: Bool?
+    /// Version of Apple's RAW decoder; nil = the one macOS uses by default (see `RawVersions`).
+    var rawVersion: String?
 
     /// The decode a given frame is rendered from. Negatives use the roll's fixed settings;
     /// positive (digital) frames use their own white balance — as shot unless the user set a
     /// Kelvin value — and no decode exposure (brightness is the tone stage's job).
     func forFrame(_ r: EditRecipe) -> DecodeSettings {
         // A Single frame ignores the roll's settings and always uses the same fixed decode.
-        guard r.isPositive else { return r.inversion.standalone ? DecodeSettings() : self }
+        guard r.isPositive else { return r.inversion.standalone ? DecodeSettings(rawVersion: r.rawVersion) : self }
         let nr = r.denoise.sanitized
         if let wb = r.rawWhiteBalance {
             return DecodeSettings(temperature: wb.temperature, tint: wb.tint, exposureEV: 0, asShot: false,
-                                  luminanceNR: nr.luminance, colorNR: nr.color, removeFringes: r.removeFringes ? true : nil)
+                                  luminanceNR: nr.luminance, colorNR: nr.color, removeFringes: r.removeFringes ? true : nil,
+                                  rawVersion: r.rawVersion)
         }
         return DecodeSettings(temperature: 0, tint: 0, exposureEV: 0, asShot: true,
-                              luminanceNR: nr.luminance, colorNR: nr.color, removeFringes: r.removeFringes ? true : nil)
+                              luminanceNR: nr.luminance, colorNR: nr.color, removeFringes: r.removeFringes ? true : nil,
+                              rawVersion: r.rawVersion)
     }
 }
 
@@ -555,6 +559,12 @@ struct EditRecipe: Codable, Equatable {
     /// Positive frames: move the red and blue the lens drew at a slightly different size back onto
     /// green (ignored for negatives).
     var removeFringes = false
+    /// Frames with a decode of their own: version of Apple's RAW decoder; nil = the one macOS
+    /// uses by default (see `RawVersions`). The other negatives share their roll's, in `DecodeSettings`.
+    var rawVersion: String?
+
+    /// Digital photos and Single frames don't use the roll's decode settings.
+    var usesOwnDecode: Bool { isPositive || inversion.standalone }
 
     /// Raised Shadows, global or in a layer, need the clean copy of the decode (ShadowCleaner).
     var liftsShadows: Bool { isPositive && shadowStyle == .smart && raisesShadows }
@@ -587,7 +597,8 @@ extension DecodeSettings {
                   asShot: c.value(.asShot, d.asShot),
                   luminanceNR: c.value(.luminanceNR, d.luminanceNR),
                   colorNR: c.value(.colorNR, d.colorNR),
-                  removeFringes: c.value(.removeFringes, d.removeFringes))
+                  removeFringes: c.value(.removeFringes, d.removeFringes),
+                  rawVersion: c.value(.rawVersion, d.rawVersion))
     }
 }
 
@@ -674,7 +685,8 @@ extension EditRecipe {
                   grain: c.value(.grain, d.grain),
                   toneSpace: c.value(.toneSpace, InversionSpace.srgb),      // before 1.5
                   shadowStyle: c.value(.shadowStyle, d.shadowStyle),
-                  removeFringes: c.value(.removeFringes, d.removeFringes))
+                  removeFringes: c.value(.removeFringes, d.removeFringes),
+                  rawVersion: c.value(.rawVersion, d.rawVersion))
         // Written before 1.5 but never edited (e.g. by Set Whole Roll to Positive): no look to keep.
         if isPositive, !c.contains(.toneSpace), isUntouched { toneSpace = .rec2020 }
         // Before 1.6: frames with raised Shadows keep their look, for the others nothing changes.
@@ -758,6 +770,7 @@ extension EditRecipe {
         a.version = 0; b.version = 0
         a.toneSpace = .rec2020; b.toneSpace = .rec2020
         a.shadowStyle = .smart; b.shadowStyle = .smart
+        a.rawVersion = nil; b.rawVersion = nil
         return a == b
     }
 

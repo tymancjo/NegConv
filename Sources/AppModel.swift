@@ -177,10 +177,13 @@ final class AppModel {
         if rollSaveTask != nil { rollSaveTask?.cancel(); rollSaveTask = nil; saveRoll() }
         let urls = dirty
         dirty = []
+        // Look the decoder versions up together, not one after the other while saving.
+        RawVersions.prepare(urls.filter { u in recipes[u].map { $0.usesOwnDecode && $0.rawVersion == nil } == true }
+            .map(Panorama.metadataSource))
         for url in urls {
             guard let r = recipes[url] else { continue }
             do {
-                try Sidecar.save(SidecarFile(decode: rollDecode, recipe: r), for: url)
+                try Sidecar.save(sidecarFile(r, for: url), for: url)
             } catch {
                 errorMessage = "Couldn't save settings for \(url.lastPathComponent): \(error.localizedDescription)"
             }
@@ -920,6 +923,7 @@ final class AppModel {
         var r = recipe
         r.spots = []                    // never part of a preset
         r.inversion.base = nil          // each frame measures its own base
+        r.rawVersion = nil              // each frame keeps its own
         do {
             try DevPresetStore.save(name: n, file: .init(options: options, recipe: r))
             isSavePresetSheetShown = false
@@ -2017,7 +2021,10 @@ final class AppModel {
 
     private func saveRoll() {
         guard !suppressSave, let folder = folderURL else { return }
-        let file = RollFile(decode: rollDecode, base: rollBase,
+        var base = rollBase
+        let baseVersion = savedRollVersion(rollBase?.decode.rawVersion)
+        base?.decode.rawVersion = baseVersion
+        let file = RollFile(decode: savedRollDecode, base: base,
                             excluded: rollExcluded.sorted(), analysis: rollAnalysis,
                             reference: referenceName, picked: rollPicked.sorted(),
                             metadata: rollMeta.isEmpty ? nil : rollMeta)
@@ -2271,17 +2278,33 @@ final class AppModel {
         suppressSave = true
         var loaded: [URL: EditRecipe] = [:]
         var rollSettings: DecodeSettings?
+        var rollVersion: String?
+        var unversioned = Set<URL>()            // edited before decoder versions were saved
         for f in files {
             if let s = Sidecar.load(for: f) {
                 loaded[f] = s.recipe
                 if rollSettings == nil { rollSettings = s.decode }
+                if rollVersion == nil { rollVersion = s.decode.rawVersion }
+                if s.decode.rawVersion == nil || (s.recipe.usesOwnDecode && s.recipe.rawVersion == nil) { unversioned.insert(f) }
             } else if Panorama.isPanorama(f) {
                 loaded[f] = Self.switched(EditRecipe(), to: .positive)      // lost its sidecar
             }
         }
+        RawVersions.prepare(loaded.filter { $0.value.rawVersion != nil }.map { Panorama.metadataSource($0.key) })
+        for (f, r) in loaded where r.rawVersion != nil {
+            loaded[f]?.rawVersion = RawVersions.loaded(r.rawVersion, for: Panorama.metadataSource(f))
+        }
         recipes = loaded
         let roll = RollStore.load(folder: url)
-        rollBase = roll?.base
+        var decode = roll?.decode ?? rollSettings ?? DecodeSettings()   // roll file is authoritative
+        var base = roll?.base
+        if let raw = rollVersionSource {
+            // The base was measured with the roll's decoder, also when that wasn't written down.
+            let baseVersion = RawVersions.loaded(roll?.base?.decode.rawVersion ?? decode.rawVersion ?? rollVersion, for: raw)
+            base?.decode.rawVersion = baseVersion
+            decode.rawVersion = RawVersions.loaded(decode.rawVersion ?? rollVersion, for: raw)
+        }
+        rollBase = base
         rollExcluded = Set(roll?.excluded ?? [])
         rollPicked = Set(roll?.picked ?? [])
         picksOnly = false
@@ -2289,8 +2312,9 @@ final class AppModel {
         referenceName = roll?.reference.flatMap { n in files.contains { $0.lastPathComponent == n } ? n : nil }
         referenceSideBySide = false
         rollMeta = roll?.metadata ?? RollMetadata()
-        rollDecode = roll?.decode ?? rollSettings ?? DecodeSettings()   // roll file is authoritative
+        rollDecode = decode
         suppressSave = false
+        recordRawVersions(unversioned, roll: roll != nil && roll?.decode.rawVersion == nil && !loaded.isEmpty)
 
         selection = files.first
         scheduleThumbnails(Set(files), delay: .zero)
@@ -2346,6 +2370,93 @@ final class AppModel {
     }
 }
 
+
+// MARK: - RAW decoder versions (see `RawVersions`)
+
+extension AppModel {
+    /// The RAW file that says which decoder versions exist for the roll.
+    private var rollVersionSource: URL? {
+        (files.first { !Panorama.isPanorama($0) } ?? files.first).map(Panorama.metadataSource)
+    }
+
+    private func savedRollVersion(_ version: String?) -> String? {
+        rollVersionSource.flatMap { RawVersions.saved(version, for: $0) } ?? version
+    }
+
+    /// The roll's decode settings as written to files.
+    private var savedRollDecode: DecodeSettings {
+        var d = rollDecode
+        d.rawVersion = savedRollVersion(d.rawVersion)
+        return d
+    }
+
+    private func sidecarFile(_ r: EditRecipe, for url: URL) -> SidecarFile {
+        var r = r
+        if r.usesOwnDecode { r.rawVersion = RawVersions.saved(r.rawVersion, for: Panorama.metadataSource(url)) }
+        return SidecarFile(decode: savedRollDecode, recipe: r)
+    }
+
+    /// Edits from before NegConv saved the decoder version: write down the current one, which is what
+    /// they are shown with now, so that the next macOS update doesn't change them. Quietly: a folder
+    /// that can't be written to is no reason for an error message.
+    private func recordRawVersions(_ urls: Set<URL>, roll: Bool) {
+        guard let folder = folderURL, roll || !urls.isEmpty,
+              FileManager.default.isWritableFile(atPath: folder.path) else { return }
+        Task {
+            await Task.detached(priority: .utility) { RawVersions.prepare(urls.map(Panorama.metadataSource)) }.value
+            guard folderURL == folder else { return }
+            for url in urls {
+                guard let r = recipes[url] else { continue }
+                try? Sidecar.save(sidecarFile(r, for: url), for: url)
+            }
+            if roll { recordRollVersion(folder) }
+        }
+    }
+
+    /// Only adds the version to the roll file. `saveRoll` would write the roll as it is in memory,
+    /// where e.g. a reference frame that is missing from the folder just now is already left out.
+    private func recordRollVersion(_ folder: URL) {
+        guard var file = RollStore.load(folder: folder) else { return }
+        if file.decode.rawVersion == nil { file.decode.rawVersion = savedRollVersion(rollDecode.rawVersion) }
+        if file.base != nil, file.base?.decode.rawVersion == nil {
+            file.base?.decode.rawVersion = savedRollVersion(rollBase?.decode.rawVersion)
+        }
+        try? RollStore.save(file, folder: folder)
+    }
+
+    /// The decoder version of the open frame, if it isn't the one macOS uses by default.
+    var openRawVersion: String? { open.usesOwnDecode ? open.rawVersion : rollDecode.rawVersion }
+
+    /// Decode the open photo, or its roll, with the version macOS uses by default. Undoable with ⌘Z.
+    func useCurrentRawVersion(undo: UndoManager? = NSApplication.shared.keyWindow?.undoManager) {
+        guard let url = selection else { return }
+        if recipe.usesOwnDecode {
+            var r = recipe
+            r.rawVersion = nil
+            replaceRecipe(of: url, with: r, undo: undo, action: "Use Current RAW Decoder")
+        } else {
+            var decode = rollDecode, analysis = rollAnalysis
+            decode.rawVersion = nil
+            analysis?.frames = [:]                  // out of date: measured with the other version
+            replaceRollDecode(decode, base: rollBase, analysis: analysis, undo: undo)
+        }
+    }
+
+    private func replaceRollDecode(_ decode: DecodeSettings, base: RollBase?, analysis: RollAnalysis?, undo: UndoManager?) {
+        let old = (decode: rollDecode, base: rollBase, analysis: rollAnalysis, folder: folderURL)
+        undo?.registerUndo(withTarget: self) { [weak undo] model in
+            MainActor.assumeIsolated {
+                guard model.folderURL == old.folder else { return }     // another roll was opened since
+                model.replaceRollDecode(old.decode, base: old.base, analysis: old.analysis, undo: undo)
+            }
+        }
+        undo?.setActionName("Use Current RAW Decoder")
+        histogramCache = [:]
+        rollBase = base
+        rollAnalysis = analysis
+        rollDecode = decode                 // decodes again and re-measures the base if it has to
+    }
+}
 
 // MARK: - Panoramas
 

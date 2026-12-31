@@ -40,6 +40,8 @@ final class OpenRecipe {
         var toneSpace = InversionSpace.rec2020
         var shadowStyle = ShadowStyle.smart
         var removeFringes = false
+        var rawVersion: String?
+        var usesOwnDecode = false
         var isRenderable = false
         var raisesShadows = false
         init() {}
@@ -70,6 +72,8 @@ final class OpenRecipe {
         set(\.toneSpace, r.toneSpace)
         set(\.shadowStyle, r.shadowStyle)
         set(\.removeFringes, r.removeFringes)
+        set(\.rawVersion, r.rawVersion)
+        set(\.usesOwnDecode, r.usesOwnDecode)
         set(\.isRenderable, r.isRenderable)
         set(\.raisesShadows, r.raisesShadows)
     }
@@ -94,6 +98,8 @@ final class OpenRecipe {
     var removeFringes: Bool { get { now.removeFringes } set { model.recipe.removeFringes = newValue } }
 
     var rawWhiteBalance: RawWhiteBalance? { now.rawWhiteBalance }
+    var rawVersion: String? { now.rawVersion }
+    var usesOwnDecode: Bool { now.usesOwnDecode }
     var source: SourceKind { now.source }
     var isPositive: Bool { now.source == .positive }
     var isWide: Bool { isPositive && now.toneSpace == .rec2020 }

@@ -16,6 +16,7 @@ struct InspectorView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         SourceModeSection()
                         RawDecodeSection()
+                        RawVersionNote()
                         GeometrySection()
                         if !model.open.isPositive {
                             InversionSection().inspectorTint(InspectorTint.inversion)
@@ -364,7 +365,7 @@ struct RawDecodeSection: View {
                     .help("Set Temperature and Tint so the sampled film base decodes grey. Cleaner blue channel in dense areas (skies). Uses this frame's base sample, else the roll base. Re-run Analyse Roll afterwards.")
                     if model.isNeutralising { ProgressView().controlSize(.small) }
                     Spacer()
-                    Button("Reset Decode Settings") { model.rollDecode = DecodeSettings() }
+                    Button("Reset Decode Settings") { model.rollDecode = DecodeSettings(rawVersion: model.rollDecode.rawVersion) }
                 }
                 Toggle("Compare: Apple default decode", isOn: $model.compareAppleDefault)
                     .toggleStyle(InspectorSwitchStyle())

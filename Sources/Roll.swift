@@ -362,8 +362,13 @@ enum Fingerprint {
         let rollBase: RollBase?
     }
 
+    /// The decoder version is left out: an analysis stays valid when a macOS update brings a new
+    /// one, because the roll keeps the old one.
     static func frame(_ recipe: EditRecipe, decode: DecodeSettings, rollBase: RollBase?) -> String {
-        of(FrameInputs(decode: decode, geometry: recipe.geometry,
+        var decode = decode, rollBase = rollBase
+        decode.rawVersion = nil
+        rollBase?.decode.rawVersion = nil
+        return of(FrameInputs(decode: decode, geometry: recipe.geometry,
                        baseRect: recipe.inversion.baseRect,
                        rollBase: recipe.inversion.baseRect == nil ? rollBase : nil))
     }

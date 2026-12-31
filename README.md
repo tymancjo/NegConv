@@ -37,7 +37,7 @@ Already configured in the project: Swift 5 mode, default actor isolation `noniso
 ```bash
 ./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon only since 1.6)
 ```
-Current version: **1.10** (build 28). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
+Current version: **1.11** (build 29). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
 
 ## Workflow (per roll)
 The inspector runs top → bottom in this order.
@@ -74,7 +74,7 @@ NegConv can also edit ordinary digital RAW photos, not only film scans. Open the
   Switch **Standard / Slide / AgX** at its top. **Slide** (since 1.7): steep middle tones, deep blacks and slightly stronger colour, like slide film — expose for the lights or for the darks. **AgX** tone mapping (as in Blender): bright saturated colours fade smoothly to white instead of shifting hue or clipping. Looks: Base, Punchy, Golden.
 - **Highlights / Shadows** in Exposure & White Balance (these work for negatives too). Since 1.1 they work locally, on an edge-aware brightness map, so a bright sky gets darker while its texture keeps its contrast, without halos.
 - **Colour space** (Base Curve section): new and unedited photos use **Rec. 2020**. The base curve and colour mixer then work in a wide gamut, Highlights at −100 brings everything the sensor recorded back below white at any exposure, and colours are fitted softly into the export's colour space (the preview shows the chosen export format). Photos edited before 1.5 stay on **sRGB (old)** and keep their look; switch them one by one or with **Use for Whole Roll**.
-- **Remove colour fringes** (since 1.9, Lens section, above Noise Reduction): corrects lateral chromatic aberration. The lens is measured in the photo itself (or in all frames of a panorama together) with a free optical centre, so shift lenses work; red and blue are then moved back onto green in approximate camera RGB, in panoramas before stitching. Measured once per photo and cached. Positive frames only.
+- **Remove colour fringes** (since 1.9, Lens section, above Noise Reduction): corrects lateral chromatic aberration. The lens is measured in the photo itself (or in all frames of a panorama together) with a free optical centre, so shift lenses work; red and blue are then moved back onto green in approximate camera RGB, in panoramas before stitching. Measured once per photo and cached. Positive frames only. The Black & White section has the same switch.
 - **Noise Reduction** (above Sharpen): Apple's RAW luminance and colour noise reduction, applied in the decoder. Positive frames only.
 - **Film Grain** (below Sharpen): generated grain measured on Ektar 100 scans, not a texture. **35 mm** or **645** sets its size in the picture, Strength 100 % is the real thing. Strongest in the midtones, gone in black and white. It is sized relative to the whole frame, so it looks the same at any resolution, and is applied before an export is downsized.
 - **Versions**: **⌘D** (or right-click → **New Version**) makes another version of a photo or panorama with edits of its own, e.g. colour and black & white, without duplicating the RAW file. It starts with the current edits and exports as `<name> v2`. Right-click → **Move Version to Trash** removes it.
@@ -127,6 +127,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 
 ## Files
 - `<name>.NEF.negconv.json` (or `.CR3`, `.RAF`, …) — per-frame recipe (incl. per-frame shooting data) + roll decode settings (autosaved).
+  Since 1.11 both name the version of Apple's RAW decoder in use (`rawVersion`), so a macOS update that switches to another decoder doesn't change finished edits: digital photos and Single frames keep their own, the other negatives their roll's. Edits without one get the version macOS uses by default for the camera (not always the highest one it has) when their folder is opened. If this Mac doesn't have the version, the next newer one is used, else the default one. The inspector shows a note with **Use Current** when a photo isn't on the default version.
 - `<name> v2.negcopy` — another version of a RAW file: just the name of the RAW file, which has to stay next to it. Its edits are in `<name> v2.negcopy.negconv.json`. A version of a panorama is a second `.negpano`.
 - `<first>-<last>.negpano` — a panorama: which RAW frames, how they fit (homography + exposure match), canvas size. No pixels; the RAW files have to stay next to it. Its edits are in `<name>.negpano.negconv.json`.
 - `NegConv Roll.json` — roll decode settings (authoritative), roll base (frame, area, RGB), excluded frames, picks, reference frame, roll info (shooting data), roll analysis (pooled points + per-frame fingerprints for the "out of date" check).
@@ -139,6 +140,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | File | Role |
 |---|---|
 | `RawDecoder.swift` | Neutral linear CIRAWFilter decode (preview frozen RGBAh, small decode for analysis, export fresh full-res) |
+| `RawVersions.swift` | Versions of Apple's RAW decoder: which exist for a camera, what is written to and read from edits, fallback, the inspector note |
 | `FrameVersion.swift` | Versions of a photo: `.negcopy` files, numbering, list order |
 | `Panorama.swift` | `.negpano` model, building (spanning tree of matched pairs, reference frame, largest full crop), two-band seam blending on the GPU (`negPanoWarp`, `negPanoDetail`, `negPanoTones`, `negPanoMerge`) |
 | `PanoramaAligner.swift` | Pair matching: coarse correlation → sub-pixel patch matching → RANSAC homography; exposure offset from the overlap |

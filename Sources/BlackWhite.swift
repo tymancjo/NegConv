@@ -209,15 +209,16 @@ struct BlackWhiteSection: View {
                 ValueSlider(title: "Strength", value: $open.blackWhite.strength,
                             range: 0...1, format: "", scale: 100, defaultValue: 1, scaledFormat: "%.0f %%")
                     .disabled(model.open.blackWhite.filter == .none)
-                if [.orange, .red].contains(model.open.blackWhite.filter), !model.open.removeFringes {
-                    HStack {
-                        Text("Colour fringes can show as dark edges with this filter.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Remove Fringes") { model.open.removeFringes = true }
-                            .controlSize(.small)
-                    }
+                // The Lens switch again, always in this place: here is where fringes get in the way.
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Remove colour fringes", isOn: $open.removeFringes)
+                        .toggleStyle(InspectorSwitchStyle())
+                    Text(model.open.removeFringes && model.preview?.fringesFound == false
+                         ? "No fringes to correct in this photo."
+                         : "Fringes show as thin dark edges, mostly with Orange and Red. Same switch as in Lens.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     Text("Brightness of colours").fontWeight(.medium)
