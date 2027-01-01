@@ -63,6 +63,7 @@ struct NegConvApp: App {
                 SurroundPicker()
                 ColouredInspectorToggle()
                 TopHistogramToggle()
+                PhotoInfoToggle()
             }
             CommandGroup(before: .sidebar) {
                 // Bare G / E are handled by the key monitor (not while typing in a field).

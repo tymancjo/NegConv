@@ -70,11 +70,10 @@ struct ContentView: View {
                 ReferencePane()
             }
             PhotoArea(surround: surround)
-            }
-            }
-            }
+            // On the photo, not on the reference next to it.
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 6) {
+                    PhotoInfoOverlay()
                     if model.showReferenceFlash, model.referenceImage != nil {
                         badge("Reference · \(model.referenceName ?? "")", systemImage: "pin.fill")
                     }
@@ -88,6 +87,9 @@ struct ContentView: View {
                 }
                 .padding(12)
                 .allowsHitTesting(false)
+            }
+            }
+            }
             }
             .overlay(alignment: .topTrailing) {
                 if model.isDecoding {

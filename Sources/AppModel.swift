@@ -1393,6 +1393,7 @@ final class AppModel {
             return true
         }
 
+        if isKey, handleInfoKey(event) { return true }
         if isKey, handleLayerKey(event) { return true }
 
         // Spot tool keys: [ ] brush size, ⌫ delete selected, Return to finish.

@@ -37,7 +37,7 @@ Already configured in the project: Swift 5 mode, default actor isolation `noniso
 ```bash
 ./build_release.sh          # → dist/NegConv-<version>-<build>.zip (Apple Silicon only since 1.6)
 ```
-Current version: **1.11** (build 29). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
+Current version: **1.12** (build 30). On the other Mac: unzip → Applications → first launch: System Settings → Privacy & Security → **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NegConv.app`). Bump `MARKETING_VERSION` for new versions.
 
 ## Workflow (per roll)
 The inspector runs top → bottom in this order.
@@ -113,6 +113,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | hold Z or ⌥ | Loupe at cursor (⌥ + scroll/pinch or +/− for 100/200/400 %) |
 | tap Z, ⌘1, double-click | 1:1 view (drag/scroll to pan, pinch or +/− to zoom, Esc to fit) |
 | + / −, pinch | Zoom: 50 / 70 / 85 % of fit, fit, then 100 / 200 / 400 %. Below fit, swatches set the background: white, mid grey, dark grey, black (also View → Background) |
+| I | Photo info on the picture: camera, focal length, exposure, date, file name, picked / panorama / part of one / version (also View → Photo Info; never in exports). On film: Roll Info + Shooting Data, and the scan on its own line |
 | P | Pick / unpick the frame (list, grid and editor) |
 | ⇧⌘C / ⇧⌘V | Copy / paste settings |
 | ⇧⌘S | Save settings as preset |
@@ -145,6 +146,7 @@ Scans converted elsewhere (Capture One, Lightroom, older NegConv) carry the *sca
 | `Panorama.swift` | `.negpano` model, building (spanning tree of matched pairs, reference frame, largest full crop), two-band seam blending on the GPU (`negPanoWarp`, `negPanoDetail`, `negPanoTones`, `negPanoMerge`) |
 | `PanoramaAligner.swift` | Pair matching: coarse correlation → sub-pixel patch matching → RANSAC homography; exposure offset from the overlap |
 | `FringeCorrector.swift` | Colour fringes: patch-wise shift of red and blue against green, robust radial fit with a free centre per frame, correction kernel (`negFringeFix`), cache of measured profiles |
+| `PhotoInfoOverlay.swift` | Photo info (I): camera data of the RAW file, film notes, marks |
 | `PanoramaSheet.swift` | Choose-frames window |
 | `BlackWhite.swift` | Black & white: filters and colour brightness (`negBlackWhite`), inspector section, drag on the photo |
 | `CleanUp.swift` | Clean Up Roll: what stays and goes (`CleanUpPlan`), moving files with their edit files (`CleanUpMover`) |
